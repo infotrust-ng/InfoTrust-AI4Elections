@@ -1,0 +1,194 @@
+services:
+  # 1. Managed Redis (Celery broker & rate-limit store)
+  - type: redis
+    name: election-redis
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # Private internal access only
+
+  # 2. FastAPI Web Service
+  - type: web
+    name: election-api
+    autoDeploy: false  # submission fork: never auto-deploy
+    runtime: docker
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /api/v1/health/live
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - fromGroup: election-shared-env
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: election-redis
+          property: connectionString
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: BLOCKCHAIN_PRIVATE_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://infotrust.ng,https://www.infotrust.ng,http://localhost:5173
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://([a-zA-Z0-9-]+\.)?vercel\.app$
+      - key: ENABLE_DEV_AUTH
+        value: "false"
+      - key: JWT_AUDIENCE
+        value: election-api
+      - key: JWT_ISSUER
+        sync: false
+      - key: JWT_JWKS_URL
+        sync: false
+
+  # 3. Celery Default & Notifications Worker
+  - type: worker
+    name: election-worker-default
+    autoDeploy: false  # submission fork: never auto-deploy
+    runtime: docker
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
+    plan: starter
+    dockerCommand: celery -A app.workers.celery_app:celery_app worker -Q default,notifications --loglevel=info
+    envVars:
+      - fromGroup: election-shared-env
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: election-redis
+          property: connectionString
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: BLOCKCHAIN_PRIVATE_KEY
+        sync: false
+
+  # 4. Celery Crawler Worker (Approved Nigerian Electoral Sources)
+  - type: worker
+    name: election-worker-crawl
+    autoDeploy: false  # submission fork: never auto-deploy
+    runtime: docker
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
+    plan: starter
+    dockerCommand: celery -A app.workers.celery_app:celery_app worker -Q crawl --loglevel=info
+    envVars:
+      - fromGroup: election-shared-env
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: election-redis
+          property: connectionString
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: BLOCKCHAIN_PRIVATE_KEY
+        sync: false
+
+  # 5. Celery Media Worker (Uploads & Extraction)
+  - type: worker
+    name: election-worker-media
+    autoDeploy: false  # submission fork: never auto-deploy
+    runtime: docker
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
+    plan: starter
+    dockerCommand: celery -A app.workers.celery_app:celery_app worker -Q media --loglevel=info
+    envVars:
+      - fromGroup: election-shared-env
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: election-redis
+          property: connectionString
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: BLOCKCHAIN_PRIVATE_KEY
+        sync: false
+
+  # 6. Celery Beat Scheduler (Periodic Crawls & 15s Blockchain Batch Sweep)
+  - type: worker
+    name: election-scheduler
+    autoDeploy: false  # submission fork: never auto-deploy
+    runtime: docker
+    dockerfilePath: backend/Dockerfile
+    dockerContext: .
+    plan: starter
+    dockerCommand: celery -A app.workers.celery_app:celery_app beat --loglevel=info
+    envVars:
+      - fromGroup: election-shared-env
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: election-redis
+          property: connectionString
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: BLOCKCHAIN_PRIVATE_KEY
+        sync: false
+
+envVarGroups:
+  - name: election-shared-env
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AI_TEXT_TRIAGE_ENABLED
+        value: "true"
+      - key: AI_MOCK_MODE
+        value: "false"
+      - key: ASSESSMENT_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: S3_BUCKET
+        value: election-private
+      # Dedicated RPC provider URL (secret); do not rely on the public endpoint in production.
+      - key: BLOCKCHAIN_RPC_URL
+        sync: false
+      - key: BLOCKCHAIN_CHAIN_ID
+        value: "42161"
+      - key: BLOCKCHAIN_CONTRACT_ADDRESS
+        value: "0xfa0adCE32c62862027E6eac315C49fB46e7E2899"
+      - key: BATCH_MAX_LEAVES
+        value: "100"
+      - key: BATCH_MAX_WAIT_SECONDS
+        value: "300"
+      - key: BATCH_CONFIRMATIONS_REQUIRED
+        value: "12"

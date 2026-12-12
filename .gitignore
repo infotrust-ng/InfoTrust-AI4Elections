@@ -1,3 +1,75 @@
+# Multi-agent orchestrator runtime artifacts
+.agent-worktrees/
+.agent-coordination-lock/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node / Frontend
+node_modules/
+.next/
+out/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# --- Runtime artifacts and private evidence: never commit (public repository) ---
+# Logs, provider-call ledgers and agent transcripts
+*.log
+*.jsonl
+# Local agent and benchmark evidence (may contain private uploads, DB records, usage data)
+/delivery-evidence/
+/phase*-evidence/
+/phase*-audit/
+/jev-repair-evidence/
+/wakeword/
+# Database dumps, local databases and backups
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.db
+pgdata/
+backups/
+*.tar.gz
+# Key material and signer files
+*.pem
+*.key
+*.p12
+*keystore*.json
+# Browser automation auth state
+.auth/
+playwright/.auth/
+storageState*.json
+# Private user uploads captured locally
+uploads/
+# Synthetic, public-safe Track 1 evaluation sets (no runtime or provider data)
+!backend/tests/evals/track1/official/*.jsonl
+!backend/tests/evals/track1/heldout/*.jsonl
+!backend/tests/evals/track1/heldout_v2/*.jsonl
+
+# --- AI4Elections hackathon template entries ---
 # #concept note
 # Concept Note/
 

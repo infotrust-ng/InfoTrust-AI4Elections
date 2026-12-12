@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "report_id": "252ab09a-1c1c-4307-86d1-5cbdb804ab3b",
+  "report_version": 1,
+  "status": "PUBLISHED",
+  "classification": "SUPPORTED",
+  "claim": "Synthetic integrity fixture; not a factual election claim.",
+  "summary": "Synthetic fixture generated solely to exercise the anchor flow.",
+  "evidence_references": [],
+  "review": {
+    "decision": "APPROVED",
+    "reviewed_at": "2026-12-09T13:19:13Z"
+  },
+  "published_at": "2026-12-09T13:19:13Z"
+}

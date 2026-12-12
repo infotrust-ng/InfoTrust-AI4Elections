@@ -1,0 +1,30 @@
+{
+  "proof_schema_version": 1,
+  "report_id": "252ab09a-1c1c-4307-86d1-5cbdb804ab3b",
+  "report_version": 1,
+  "manifest_schema_version": "1.0",
+  "canonicalisation_version": "jcs-rfc8785-v1",
+  "hash_algorithm": "sha256",
+  "merkle_algorithm_version": "merkle-sha256-v1",
+  "report_hash": "0x32eb722181fd1f2f7d2f544fb1c7ad33367ec99f4e6b2baae52c3c6c414c46ec",
+  "leaf_hash": "0x105f7028dae762f38123af1fa0aa9109dde07e335dd96f15a359a413d7f78b58",
+  "merkle_root": "0x105f7028dae762f38123af1fa0aa9109dde07e335dd96f15a359a413d7f78b58",
+  "batch_id": "0xe4b51843b0a4a83f1d63daf333443d4d6f2371623f13b23558248aa5059faae9",
+  "leaf_index": 0,
+  "leaf_count": 1,
+  "proof": {
+    "leaf_index": 0,
+    "leaf_count": 1,
+    "merkle_algorithm_version": "merkle-sha256-v1",
+    "siblings": [],
+    "directions": []
+  },
+  "chain_id": 42161,
+  "contract_address": "0xfa0adce32c62862027e6eac315c49fb46e7e2899",
+  "transaction_hash": "0xe14855341b3d0a4df55452a081e52a38063e6e6bea1136812039b3c227e174b9",
+  "block_number": 531733804,
+  "block_hash": "0x144ceae850022623d59cee3b4d92c0de72a649743d35c24eb3ca0f7c4455a4c3",
+  "confirmation_status": "CONFIRMED",
+  "confirmed_at": "2026-12-09T13:19:13Z",
+  "confirmations": 20
+}

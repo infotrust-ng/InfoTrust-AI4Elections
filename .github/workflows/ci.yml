@@ -1,0 +1,241 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  repo-checks:
+    name: Repository & Ledger Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required docs and coordination ledgers
+        run: |
+          required="Docs/BACKEND.md"
+          # The coordination ledgers exist only in the product repository, not in
+          # the hackathon submission copy, which excludes internal agent material.
+          if [ -d multi-agent-orchestrator ]; then
+            required="$required multi-agent-orchestrator/agentmeeting.md multi-agent-orchestrator/coordination.md multi-agent-orchestrator/resolution.md multi-agent-orchestrator/state.json"
+          fi
+          for f in $required; do
+            test -s "$f" || { echo "Missing or empty required file: $f"; exit 1; }
+          done
+
+      - name: Validate JSON files
+        run: |
+          python3 -c '
+          import json, pathlib
+          for p in pathlib.Path(".").rglob("*.json"):
+              if "node_modules" in p.parts or ".git" in p.parts:
+                  continue
+              with p.open("r", encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"Valid JSON: {p}")
+          '
+
+      - name: Ensure no .env secret files are committed
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
+            echo "Forbidden .env file tracked in git!"
+            exit 1
+          fi
+
+  backend-services:
+    name: Backend Tests & Live Services (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: election_test
+          POSTGRES_USER: election
+          POSTGRES_PASSWORD: election_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U election -d election_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      minio:
+        image: cgr.dev/chainguard/minio:latest
+        env:
+          MINIO_ROOT_USER: minio_test
+          MINIO_ROOT_PASSWORD: minio_test_password
+        ports:
+          - 9000:9000
+        command: server /data
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            blockchain/pyproject.toml
+
+      - name: Wait for MinIO readiness from host
+        run: |
+          for i in $(seq 1 30); do
+            if curl -s -f http://localhost:9000/minio/health/live; then
+              echo "MinIO is ready!"
+              break
+            fi
+            echo "Waiting for MinIO ($i/30)..."
+            sleep 1
+          done
+
+      - name: Install backend and blockchain dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -e ./blockchain
+          pip install -e "./backend[dev]"
+
+      - name: Run Alembic offline SQL generation check
+        working-directory: backend
+        env:
+          ENABLE_DEV_AUTH: "true"
+          JWT_DEV_SECRET: "ci-test-dev-secret-12345678901234567890"
+          DATABASE_URL: postgresql+psycopg://election:election_test_password@localhost:5432/election_test
+        run: |
+          alembic upgrade head --sql > migration_check.sql
+          grep -i "CREATE TABLE" migration_check.sql
+
+      - name: Run live PostgreSQL Alembic migration
+        working-directory: backend
+        env:
+          ENABLE_DEV_AUTH: "true"
+          JWT_DEV_SECRET: "ci-test-dev-secret-12345678901234567890"
+          DATABASE_URL: postgresql+psycopg://election:election_test_password@localhost:5432/election_test
+        run: |
+          alembic upgrade head
+
+      - name: Run backend pytest suite against live services
+        working-directory: backend
+        env:
+          ENABLE_DEV_AUTH: "true"
+          JWT_DEV_SECRET: "ci-test-dev-secret-12345678901234567890"
+          DATABASE_URL: postgresql+psycopg://election:election_test_password@localhost:5432/election_test
+          REDIS_URL: redis://localhost:6379/0
+          S3_ENDPOINT_URL: http://localhost:9000
+          AWS_ACCESS_KEY_ID: minio_test
+          AWS_SECRET_ACCESS_KEY: minio_test_password
+        run: |
+          pytest tests app/modules/ai/tests -q
+
+      - name: Build backend Docker container image
+        run: |
+          docker build -f backend/Dockerfile -t election-backend:ci .
+
+      - name: Test Docker Compose configuration syntax
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          docker compose config
+          rm .env
+
+  blockchain-tests:
+    name: Blockchain Contracts & Integrity Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: nightly
+
+      - name: Run Foundry smart contract tests
+        working-directory: blockchain/contracts
+        run: |
+          forge test -vv
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install blockchain package & dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -e "./blockchain[chain,dev]"
+
+      - name: Run blockchain test suite (with Anvil for e2e)
+        run: |
+          pytest blockchain/tests -v
+
+
+  frontend:
+    name: Frontend Build, Unit & Browser Regression Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check and production build
+        run: npm run build
+
+      - name: Unit and bundle tests
+        run: npm test
+
+      - name: Install Playwright system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libnspr4 libnss3 libglib2.0-0 libdrm2 libgbm1 libasound2t64 libatk1.0-0 libatk-bridge2.0-0 libdbus-1-3
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Browser regression tests (service worker, offline, deploy upgrade, recovery UI)
+        run: npx playwright test --project=chromium --project=mobile-android --project=mobile-ios-viewport
+        env:
+          CI: "true"
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
