@@ -5,9 +5,9 @@ secrets. The product repository, which stays authoritative, is https://github.co
 
 | Item | Value |
 |---|---|
-| Product release commit | `a4d1c0fefe7857784e81ef6f1bb8f00d153cefd0` (branch `release/ai4elections-rc1`) |
+| Product release commit | `ce4cc455121de7a5bd9fe2e20182c0e44e7c7257` (branch `release/ai4elections-rc1`) |
 | Official template base | `47ea94a` (Rise-Networks-AI-Labs/-AI4Elections-Hackathon `main`) |
-| Shared files, byte-identical | 401, listed with SHA-256 in [`source_manifest.sha256`](source_manifest.sha256) |
+| Shared files, byte-identical | 420, listed with SHA-256 in [`source_manifest.sha256`](source_manifest.sha256) |
 | Submodules (same commits) | `blockchain/contracts/lib/forge-std` @ `15b2df9`, `blockchain/contracts/lib/openzeppelin-contracts` @ `dbb6104` |
 
 ## Verify
@@ -15,7 +15,7 @@ secrets. The product repository, which stays authoritative, is https://github.co
 # in this repository: every shared application, test, evaluation and documentation file
 sha256sum -c docs/submission/source_manifest.sha256
 # against the product repository
-git clone https://github.com/infotrust-ng/InfoTrust && cd InfoTrust && git checkout a4d1c0fefe7857784e81ef6f1bb8f00d153cefd0
+git clone https://github.com/infotrust-ng/InfoTrust && cd InfoTrust && git checkout ce4cc455121de7a5bd9fe2e20182c0e44e7c7257
 sha256sum -c /path/to/InfoTrust-AI4Elections/docs/submission/source_manifest.sha256
 ```
 
