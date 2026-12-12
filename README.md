@@ -2,10 +2,11 @@
 > Evidence-grounded verification of Nigerian electoral claims, with human review before anything is published.
 > **Track:** 1 — AI and Trustworthy Electoral Information (examples 1A–1D) | **Team:** InfoTrust | **Status:** Prototype
 
-> **Submission copy.** This repository is the AI4Elections submission fork. Its application source is byte-identical to
-> InfoTrust release commit `ce4cc455121d` of https://github.com/infotrust-ng/InfoTrust (see
-> [`docs/submission/SOURCE_PARITY.md`](docs/submission/SOURCE_PARITY.md)). It is not connected to any deployment. The
-> organisers' original README is kept at `docs/HACKATHON_TEMPLATE_README.md`.
+> **AI4Elections submission repository.** This is a fork of the organisers' template
+> ([Rise-Networks-AI-Labs/-AI4Elections-Hackathon](https://github.com/Rise-Networks-AI-Labs/-AI4Elections-Hackathon)).
+> InfoTrust is developed at https://github.com/infotrust-ng/InfoTrust, and the application source here is taken from that
+> repository. This repository is not connected to any deployment. The organisers' original README is kept at
+> `docs/HACKATHON_TEMPLATE_README.md`.
 
 This prototype is **not approved for operational electoral deployment**. Taking part in, or winning, the AI4Elections
 hackathon is not approval for operational use, and no electoral institution has endorsed InfoTrust.
@@ -99,8 +100,8 @@ Track 1 evaluation: `cd backend && python tests/evals/track1/run_track1_eval.py 
 | Blockchain | `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_CHAIN_ID` (42161), `BLOCKCHAIN_CONTRACT_ADDRESS`, `BLOCKCHAIN_PRIVATE_KEY`, `BATCH_*` |
 | Voice (online only) | `VOICE_ENABLED`, `GEMINI_TRANSCRIBE_MODEL`, `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`, `VOICE_TOKEN_SECRET`, `VOICE_MAX_*` |
 
-Production refuses `AI_MOCK_MODE=true` and development auth. Deployment is described in `Docs/DEPLOYMENT.md` and
-`Docs/PRODUCTION_RELEASE_RUNBOOK.md`. Running a deployment is a separate, owner-authorised step.
+Production refuses `AI_MOCK_MODE=true` and development auth. Deployment is described in `Docs/DEPLOYMENT.md`. Running a
+deployment is a separate, owner-authorised step.
 
 ## Data
 Synthetic, public or authorised data only; **no personal data and no live-system data** in this repository. The data
@@ -110,8 +111,8 @@ independent agents, and synthetic benchmark fixtures. The fact-check benchmark u
 manifest (title, URL, dates, SHA-256 of each page's text: `backend/tests/evals/factcheck/evidence_snapshot.json`). The
 labels cite evidence by hash-checked position references (`quote_ref`), not by quoted text; a few short attributed
 excerpts remain in test fixtures (measured in the datasheet). Running that benchmark needs a private copy of the text
-(`INFOTRUST_FACTCHECK_SNAPSHOT`); the synthetic benchmarks run without it. Earlier commits of the public history
-(PR #40 to this release) contain the full text. See [`docs/submission/DATASHEET.md`](docs/submission/DATASHEET.md).
+(`INFOTRUST_FACTCHECK_SNAPSHOT`); the synthetic benchmarks run without it. Earlier public commits of the InfoTrust
+development repository (from PR #40) contain the full text. See [`docs/submission/DATASHEET.md`](docs/submission/DATASHEET.md).
 
 ## How it works
 FastAPI modular monolith + PostgreSQL + Redis/Celery workers + MinIO, a React/Vite PWA, Gemini for multimodal extraction
