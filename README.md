@@ -111,7 +111,7 @@ Track 1 evaluation: `cd backend && python tests/evals/track1/run_track1_eval.py 
 | JEV (advisory) | `JEV_ENABLED`, `JEV_ENDPOINT`, `JEV_API_KEY`/`TYPESAFE_API_KEY`, `JEV_MODEL`, `JEV_VERSION` |
 | Retrieval | `RETRIEVAL_TIMEOUT_MS`, `RETRIEVAL_MAX_ATTEMPTS`, `RETRIEVAL_CANDIDATE_LIMIT` |
 | Blockchain | `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_CHAIN_ID` (42161), `BLOCKCHAIN_CONTRACT_ADDRESS`, `BLOCKCHAIN_PRIVATE_KEY`, `BATCH_*` |
-| Voice (online only) | `VOICE_ENABLED`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_AGENT_ID`, `VOICE_AGENT_TOOL_SECRET`, `VOICE_WAKE_PHRASE` (ElevenLabs is used when its key is set); Gemini fallback: `GEMINI_TRANSCRIBE_MODEL`, `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`; `VOICE_TOKEN_SECRET`, `VOICE_MAX_*` |
+| Voice (online only) | `VOICE_ENABLED`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_ZERO_RETENTION` (enterprise only, default `false`), `ELEVENLABS_AGENT_ID`, `VOICE_AGENT_TOOL_SECRET`, `VOICE_WAKE_PHRASE` (ElevenLabs is used when its key is set); Gemini fallback: `GEMINI_TRANSCRIBE_MODEL`, `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`; `VOICE_TOKEN_SECRET`, `VOICE_MAX_*` |
 
 Production refuses `AI_MOCK_MODE=true` and development auth. Deployment is described in `Docs/DEPLOYMENT.md`. Running a
 deployment is a separate, owner-authorised step.
