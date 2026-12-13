@@ -28,7 +28,6 @@ import {
 export const ReviewView: React.FC = () => {
   const {
     currentUser,
-    switchPersona,
     fetchReviewQueue,
     fetchUnextractedQueue,
     fetchClaimDetail,
@@ -225,16 +224,9 @@ export const ReviewView: React.FC = () => {
       </div>
 
       {!isAuthorized && (
-        <div className="p-3 rounded-xl bg-neutral-100 border border-neutral-200 flex items-center justify-between text-xs text-neutral-800">
-          <span>
-            Signed in as <strong>{currentUser.role}</strong>. Reviewer access required.
-          </span>
-          <button
-            onClick={() => switchPersona('reviewer')}
-            className="px-2.5 py-1 bg-neutral-900 text-white rounded-lg text-xs font-medium cursor-pointer"
-          >
-            Switch to Reviewer
-          </button>
+        <div className="p-3 rounded-xl bg-neutral-100 border border-neutral-200 text-xs text-neutral-800">
+          Signed in as <strong>{currentUser.role}</strong>. Reviewer access requires a token issued by the InfoTrust
+          operator: open the account menu and choose <strong>Reviewer or administrator</strong>.
         </div>
       )}
 
