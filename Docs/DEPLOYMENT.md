@@ -59,12 +59,88 @@ Before deploying to production, ensure the following checks pass:
    - `ENABLE_DEV_AUTH` **must** be `false`.
    - `AI_MOCK_MODE` **must** be `false`.
    - `JWT_JWKS_URL` and `JWT_ISSUER` **must** be configured for real authentication.
+   - For real browser accounts, set `JWT_AUDIENCE=authenticated` and point
+     `JWT_JWKS_URL`/`JWT_ISSUER` at the Supabase project, then set
+     `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` on Vercel. See
+     [AUTH.md](AUTH.md). Without those, only operator-issued reviewer tokens work.
+   - **Auth email:** set the Supabase Site URL to `https://infotrust.ng`, allow the
+     production/preview/localhost redirect URLs, and configure custom SMTP so
+     confirmation mail comes from InfoTrust rather than Supabase. See
+     [EMAIL.md](EMAIL.md).
    - `GEMINI_API_KEY` **must** be set when `AI_TEXT_TRIAGE_ENABLED=true`.
 4. **Blockchain Relayer Gas**:
    - The relayer wallet corresponding to `BLOCKCHAIN_PRIVATE_KEY` holds `ANCHOR_ROLE` on `0xfa0adCE32c62862027E6eac315C49fB46e7E2899` (Arbitrum One, chain `42161`) and is funded with Arbitrum One ETH. Set a low-balance alert for a 20–50 batch runway.
    - `BATCH_CONFIRMATIONS_REQUIRED` is `12` for Arbitrum One.
 5. **Secrets Hygiene**:
    - Never commit `.env` files. Only commit `.env.example` templates ([backend/.env.example](../backend/.env.example), [frontend/.env.example](../frontend/.env.example), [blockchain/.env.example](../blockchain/.env.example)).
+6. **Voice (ElevenLabs)**:
+   - `ELEVENLABS_API_KEY` enables the voice orb. `ELEVENLABS_VOICE_ID` must be a
+     voice the plan may use (free-tier keys cannot use library voices; 402/403 is
+     reported as `VOICE_FORBIDDEN`).
+   - Optional: `ELEVENLABS_AGENT_ID` for Conversational AI mode and
+     `VOICE_AGENT_TOOL_SECRET` for its server-side RAG tool. With no secret the
+     tool endpoint stays closed (fail closed).
+   - After deploy, `GET /api/v1/voice/status` must report `available: true` and
+     `GET /api/v1/qa/status` must report `available: true` before the orb can
+     complete a turn.
+
+### 2.1 Deploy the API before the frontend
+
+On 2026-12-13 the frontend was live against an older API: the console showed
+`/api/v1/voice/status 404` because the Render service predated the voice routes,
+while Vercel already served a bundle that called them. The API is the capability
+source for the UI, so deploy it first and verify:
+
+```bash
+curl -s https://api.infotrust.ng/api/v1/voice/status
+curl -s https://api.infotrust.ng/api/v1/qa/status
+curl -s https://api.infotrust.ng/api/v1/auth/config
+```
+
+All three must return `200`. A 404 is handled honestly by the UI (it reports the
+voice service as not deployed and offers typed search), but voice only works once
+the API routes exist.
+
+### 2.2 Provider keys are necessary, but they are not enough
+
+A fresh deployment answers nothing until **all three** of these are true:
+
+1. **Grounded answering is configured** — `GET /api/v1/qa/status` returns
+   `available: true`. Set `GEMINI_API_KEY` (and the matching `GEMINI_MODEL`) on
+   the API service. Without it the endpoint correctly returns
+   `503 QA_NOT_CONFIGURED`; the UI now shows that message instead of pretending.
+2. **Voice is configured** — `GET /api/v1/voice/status` returns
+   `available: true`. Set `ELEVENLABS_API_KEY` (optionally `ELEVENLABS_VOICE_ID`,
+   `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`). Without it the orb reports
+   “Voice is unavailable”.
+3. **The corpus is non-empty and approved** — a fresh database has no sources and
+   no published reports (`GET /api/v1/sources` → `[]`, `GET /api/v1/feed` → no
+   items). Seed, crawl and approve evidence before expecting answers:
+
+```bash
+TOKEN=<admin JWT>
+# 1. Seed the approved Nigerian electoral sources (admin)
+curl -s -X POST https://api.infotrust.ng/api/v1/admin/sources/seed \
+  -H "Authorization: Bearer $TOKEN"
+# 2. Trigger a crawl of the relevant source(s)
+curl -s -X POST https://api.infotrust.ng/api/v1/admin/sources/<source-id>/crawl \
+  -H "Authorization: Bearer $TOKEN"
+# 3. Review the fetched documents and approve the exact version you read
+curl -s https://api.infotrust.ng/api/v1/review/evidence -H "Authorization: Bearer $TOKEN"
+curl -s https://api.infotrust.ng/api/v1/review/documents/<document-id> -H "Authorization: Bearer $TOKEN"
+curl -s -X POST https://api.infotrust.ng/api/v1/review/documents/<document-id>/approve \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"expected_review_digest":"<digest from the detail response>"}'
+```
+
+Without approved evidence the platform must return `INSUFFICIENT_EVIDENCE` (or
+`REVIEW_REQUIRED`); it is not allowed to invent a verdict from world knowledge.
+
+**Wake phrase.** “Hey InfoTrust” is a spoken opener **inside** the voice
+interface, not an always-on wake word. Opening the orb (or pressing `V`) is what
+requests microphone permission; browsers do not allow a page to open the
+microphone silently on load. An always-on “Hey InfoTrust” listener would be a
+separate, opt-in feature (local wake-word model + explicit consent).
 
 ---
 
@@ -113,6 +189,7 @@ If creating services individually in Render:
    - **CNAME Record**: `www` → `cname.vercel-dns.com`
 3. In Vercel Project Settings → **Environment Variables**, add:
    - `VITE_API_URL` = `https://api.infotrust.ng` *(or `https://election-api.onrender.com` if not using a custom API subdomain yet)*
+   - `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` when using real accounts (public anon key only — never the service-role key)
 4. Redeploy the Vercel project so the Vite build embeds `VITE_API_URL`.
 
 ### 4.2 Backend API (`api.infotrust.ng` on Render)

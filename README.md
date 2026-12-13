@@ -32,6 +32,10 @@ Does:
   with exact quotations. When the evidence is missing or unclear it abstains.
 - Gives media a **separate** provenance report: metadata and C2PA manifest detection, plus investigation steps such as
   reverse image search. It never issues a fake/real verdict (1D).
+- Offers a **voice-first interface**: open the orb (button or `V`), speak, and it stops when you pause, checks approved
+  evidence, and speaks only the validated answer with ElevenLabs speech. Wake phrase: “Hey InfoTrust”. The text UI is
+  replaced by the orb while a session is open. Voice is optional and every flow still works by typing:
+  [`Docs/VOICE_FIRST.md`](Docs/VOICE_FIRST.md).
 - Publishes only after an authorised reviewer approves. Every published version is hashed (SHA-256 over RFC 8785
   canonical JSON). When a relayer key is configured, versions are batched into a Merkle root and anchored on Arbitrum One
   (chain 42161), so anyone can check that a report was not changed after publication (1C).
@@ -82,7 +86,16 @@ Local reviewer sign-in (development only; refused when `APP_ENV=production`):
 cd backend && python -c "from app.core.config import get_settings; from app.core.security import Role, create_dev_token; \
 print(create_dev_token('local-reviewer', Role.REVIEWER, get_settings()))"
 ```
-Paste the token into **Sign in → Sign in with a reviewer token**.
+Paste the token into **Sign in → Reviewer or administrator token**.
+
+### Accounts and sign-in
+The API verifies JWTs and never stores passwords. With a Supabase project
+configured (`VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` in the build plus
+`JWT_JWKS_URL`/`JWT_ISSUER`/`JWT_AUDIENCE=authenticated` on the API), the browser
+offers real email/password sign-up and sign-in and refreshes sessions before
+expiry. Without it, only operator-issued reviewer tokens (and local dev auth) are
+offered. Disabled accounts are blocked even with a valid token; auth endpoints are
+rate-limited. Full model, Supabase setup and limitations: [`Docs/AUTH.md`](Docs/AUTH.md).
 
 Tests: `cd backend && pytest` · `cd blockchain && pytest tests` · `cd frontend && npm run build && npm test && npm run lint` (build first: the bundle checks read `dist/`).
 Track 1 evaluation: `cd backend && python tests/evals/track1/run_track1_eval.py heldout_v2`.
@@ -93,12 +106,12 @@ Track 1 evaluation: `cd backend && python tests/evals/track1/run_track1_eval.py 
 | Runtime | `APP_ENV`, `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` |
 | Database / Redis / Celery | `DATABASE_URL` (PostgreSQL), `REDIS_URL` (Celery broker and rate limits) |
 | Uploads | `MAX_UPLOAD_BYTES` (20 MB), `PRIVATE_UPLOAD_RETENTION_DAYS` (30) |
-| Auth | `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_JWKS_URL`, `JWT_DEV_SECRET`, `ENABLE_DEV_AUTH` |
+| Auth | `JWT_ISSUER`, `JWT_AUDIENCE` (`authenticated` for Supabase), `JWT_JWKS_URL`, `JWT_DEV_SECRET`, `ENABLE_DEV_AUTH`, `RATE_LIMIT_AUTH_PER_MINUTE`; frontend: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` |
 | AI (Gemini) | `AI_MOCK_MODE`, `AI_TEXT_TRIAGE_ENABLED`, `AI_CLAIM_EXTRACTION_ENABLED`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODEL_VERSION`, `GEMINI_PROMPT_VERSION` |
 | JEV (advisory) | `JEV_ENABLED`, `JEV_ENDPOINT`, `JEV_API_KEY`/`TYPESAFE_API_KEY`, `JEV_MODEL`, `JEV_VERSION` |
 | Retrieval | `RETRIEVAL_TIMEOUT_MS`, `RETRIEVAL_MAX_ATTEMPTS`, `RETRIEVAL_CANDIDATE_LIMIT` |
 | Blockchain | `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_CHAIN_ID` (42161), `BLOCKCHAIN_CONTRACT_ADDRESS`, `BLOCKCHAIN_PRIVATE_KEY`, `BATCH_*` |
-| Voice (online only) | `VOICE_ENABLED`, `GEMINI_TRANSCRIBE_MODEL`, `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`, `VOICE_TOKEN_SECRET`, `VOICE_MAX_*` |
+| Voice (online only) | `VOICE_ENABLED`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_AGENT_ID`, `VOICE_AGENT_TOOL_SECRET`, `VOICE_WAKE_PHRASE` (ElevenLabs is used when its key is set); Gemini fallback: `GEMINI_TRANSCRIBE_MODEL`, `GEMINI_TTS_MODEL`, `GEMINI_TTS_VOICE`; `VOICE_TOKEN_SECRET`, `VOICE_MAX_*` |
 
 Production refuses `AI_MOCK_MODE=true` and development auth. Deployment is described in `Docs/DEPLOYMENT.md`. Running a
 deployment is a separate, owner-authorised step.

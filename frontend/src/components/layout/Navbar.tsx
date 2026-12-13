@@ -24,6 +24,8 @@ interface NavbarProps {
   onToggleMobileMenu: () => void;
   onSwitchToPublic: () => void;
   onOpenA11y?: () => void;
+  /** Opens the single sign-in dialog (Supabase account, dev session or token). */
+  onOpenAuth: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -32,10 +34,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleMobileMenu,
   onSwitchToPublic,
   onOpenA11y,
+  onOpenAuth,
 }) => {
   const {
     currentUser,
     switchPersona,
+    devAuthEnabled,
     serverLive,
     serverLatency,
     checkHealth,
@@ -153,58 +157,61 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
 
                   <div className="py-1">
-                    <div className="px-3 py-1 text-[10px] text-neutral-400 uppercase font-semibold">Switch Persona</div>
+                    <div className="px-3 py-1 text-[10px] text-neutral-400 uppercase font-semibold">
+                      Session
+                    </div>
+                    {devAuthEnabled && (
+                      <button
+                        onClick={() => {
+                          switchPersona('public_user');
+                          setDropdownOpen(false);
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 flex items-center justify-between cursor-pointer"
+                      >
+                        <div>
+                          <div className="font-medium text-neutral-900">Demo citizen</div>
+                          <div className="text-[10px] text-neutral-400">citizen-kemi@example.org</div>
+                        </div>
+                        <span className="text-[10px] text-neutral-400 font-mono">public_user</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
-                        switchPersona('public_user');
                         setDropdownOpen(false);
+                        onOpenAuth();
                       }}
                       className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 flex items-center justify-between cursor-pointer"
                     >
                       <div>
-                        <div className="font-medium text-neutral-900">Citizen</div>
-                        <div className="text-[10px] text-neutral-400">citizen-kemi@example.org</div>
+                        <div className="font-medium text-neutral-900">Reviewer or administrator</div>
+                        <div className="text-[10px] text-neutral-400">Sign in with an operator-issued token</div>
                       </div>
-                      <span className="text-[10px] text-neutral-400 font-mono">public_user</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        switchPersona('reviewer');
-                        setDropdownOpen(false);
-                      }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 flex items-center justify-between cursor-pointer"
-                    >
-                      <div>
-                        <div className="font-medium text-neutral-900">Fact Reviewer</div>
-                        <div className="text-[10px] text-neutral-400">reviewer-amina@example.org</div>
-                      </div>
-                      <span className="text-[10px] text-neutral-400 font-mono">reviewer</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        switchPersona('admin');
-                        setDropdownOpen(false);
-                      }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 flex items-center justify-between cursor-pointer"
-                    >
-                      <div>
-                        <div className="font-medium text-neutral-900">System Admin</div>
-                        <div className="text-[10px] text-neutral-400">admin-chidi@example.org</div>
-                      </div>
-                      <span className="text-[10px] text-neutral-400 font-mono">admin</span>
+                      <span className="text-[10px] text-neutral-400 font-mono">token</span>
                     </button>
                   </div>
 
                   <div className="border-t border-neutral-100 pt-1">
-                    <button
-                      onClick={() => {
-                        logout();
-                        setDropdownOpen(false);
-                      }}
-                      className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 text-red-600 font-medium cursor-pointer"
-                    >
-                      Sign Out (Anonymous)
-                    </button>
+                    {currentUser.subject === 'anonymous' ? (
+                      <button
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          onOpenAuth();
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 text-emerald-700 font-medium cursor-pointer"
+                      >
+                        Sign In
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          logout();
+                          setDropdownOpen(false);
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-neutral-50 text-red-600 font-medium cursor-pointer"
+                      >
+                        Sign Out
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

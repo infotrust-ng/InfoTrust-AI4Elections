@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ApiProvider, useApi } from './context/ApiContext';
 import { AccessibilityProvider } from './context/AccessibilityContext';
 import { AccessibilityToolbar } from './components/common/AccessibilityToolbar';
@@ -12,21 +12,19 @@ import { SubmissionsView } from './components/endpoints/SubmissionsView';
 import { ReviewView } from './components/endpoints/ReviewView';
 import { SourcesView } from './components/endpoints/SourcesView';
 import { NotificationsView } from './components/endpoints/NotificationsView';
-import { AuthView } from './components/endpoints/AuthView';
 import { HealthView } from './components/endpoints/HealthView';
 import { LiveDemoView } from './components/endpoints/LiveDemoView';
 import { ApiExplorerView } from './components/endpoints/ApiExplorerView';
 import { PublicPortalView } from './components/endpoints/PublicPortalView';
-import { AuthPageView } from './components/endpoints/AuthPageView';
 import { AuthModal } from './components/common/AuthModal';
 import { AppErrorBoundary } from './components/common/AppErrorBoundary';
 import { OfflineNotice } from './components/common/OfflineNotice';
-import { VoiceAssistantPanel } from './components/common/VoiceAssistantPanel';
+import { VoiceMode } from './components/voice/VoiceMode';
 import { X, ArrowLeft } from 'lucide-react';
 
 const AppContent: React.FC = () => {
   const { currentUser } = useApi();
-  const [viewMode, setViewMode] = useState<'portal' | 'auth' | 'submissions' | 'report' | 'expert'>('portal');
+  const [viewMode, setViewMode] = useState<'portal' | 'submissions' | 'report' | 'expert'>('portal');
   const [authIntent, setAuthIntent] = useState<'submit' | 'general'>('general');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingActionAfterAuth, setPendingActionAfterAuth] = useState<(() => void) | null>(null);
@@ -37,6 +35,24 @@ const AppContent: React.FC = () => {
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+
+  // "V" enters the voice-first interface from anywhere except a text field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (voiceOpen || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName || '');
+      if (event.key.toLowerCase() === 'v' && !typing) {
+        event.preventDefault();
+        setVoiceOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [voiceOpen]);
 
   const handleAuthSuccess = () => {
     setAuthModalOpen(false);
@@ -124,7 +140,22 @@ const AppContent: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#fafafa] flex flex-col text-neutral-900 font-sans relative overflow-x-hidden">
       <OfflineNotice />
-      <VoiceAssistantPanel />
+      {!voiceOpen && (
+        <button
+          type="button"
+          className="voice-launcher"
+          onClick={() => setVoiceOpen(true)}
+          aria-label="Talk to InfoTrust — open the voice interface"
+          title="Talk to InfoTrust (V)"
+        >
+          <span className="voice-launcher__dot" aria-hidden="true" />
+          <span>Talk to InfoTrust</span>
+          <kbd className="hidden rounded border border-emerald-200/40 px-1.5 py-0.5 text-[10px] font-mono text-emerald-100/80 sm:inline">
+            V
+          </kbd>
+        </button>
+      )}
+      <VoiceMode open={voiceOpen} onClose={() => setVoiceOpen(false)} />
       {/* View Mode Router */}
       <AppErrorBoundary scope="section" resetKey={`${viewMode}:${publicReportId ?? ''}`}>
       {viewMode === 'portal' && (
@@ -143,20 +174,6 @@ const AppContent: React.FC = () => {
               setAuthModalOpen(true);
             } else {
               setViewMode('submissions');
-            }
-          }}
-        />
-      )}
-
-      {viewMode === 'auth' && (
-        <AuthPageView
-          intent={authIntent}
-          onBack={() => setViewMode('portal')}
-          onSuccess={() => {
-            if (authIntent === 'submit') {
-              setViewMode('submissions');
-            } else {
-              setViewMode('portal');
             }
           }}
         />
@@ -224,6 +241,10 @@ const AppContent: React.FC = () => {
               setPublicReportId(null);
             }}
             onOpenA11y={() => setA11yOpen(true)}
+            onOpenAuth={() => {
+              setAuthIntent('general');
+              setAuthModalOpen(true);
+            }}
           />
 
           {/* Centered Workspace Canvas: Sidebar replaced by Breno-style Floating Nav */}
@@ -259,7 +280,10 @@ const AppContent: React.FC = () => {
                 <PublicPortalView
                   onSelectReport={handleSelectReport}
                   onOpenWorkspace={() => setViewMode('expert')}
-                  onOpenAuth={() => setViewMode('auth')}
+                  onOpenAuth={() => {
+                    setAuthIntent('general');
+                    setAuthModalOpen(true);
+                  }}
                   onSubmitClaim={() => setViewMode('submissions')}
                 />
               )}
@@ -277,7 +301,7 @@ const AppContent: React.FC = () => {
                     <button
                       onClick={() => {
                         setAuthIntent('submit');
-                        setViewMode('auth');
+                        setAuthModalOpen(true);
                       }}
                       className="px-4 py-2 bg-neutral-900 text-white rounded-xl text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
                     >
@@ -298,7 +322,7 @@ const AppContent: React.FC = () => {
                     <button
                       onClick={() => {
                         setAuthIntent('general');
-                        setViewMode('auth');
+                        setAuthModalOpen(true);
                       }}
                       className="px-4 py-2 bg-neutral-900 text-white rounded-xl text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
                     >
@@ -313,7 +337,6 @@ const AppContent: React.FC = () => {
               {activeTab === 'notifications' && (
                 <NotificationsView onSelectReport={handleSelectReport} />
               )}
-              {activeTab === 'auth' && <AuthView />}
               {activeTab === 'health' && <HealthView />}
               {activeTab === 'demo' && <LiveDemoView />}
               {activeTab === 'api-explorer' && <ApiExplorerView />}

@@ -45,6 +45,27 @@ class Settings(BaseSettings):
     gemini_transcribe_model: str = Field(default="gemini-3.5-transcribe", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     gemini_tts_model: str = Field(default="gemini-3.8-flash-tts", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     gemini_tts_voice: str = Field(default="Kore", pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+    # ElevenLabs provides the voice (speech in/out and the optional Conversational
+    # AI agent). InfoTrust always provides the grounded answer; the provider never
+    # decides a verdict. With no key, the voice UI reports unavailable and typed
+    # and search flows keep working unchanged.
+    elevenlabs_api_key: str = ""
+    elevenlabs_base_url: str = Field(
+        default="https://api.elevenlabs.io/v1", pattern=r"^https://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$"
+    )
+    elevenlabs_voice_id: str = Field(default="EXAVITQu4vr4xnSDxMaL", pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    elevenlabs_tts_model: str = Field(default="eleven_multilingual_v2", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    elevenlabs_stt_model: str = Field(default="scribe_v3", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    # Optional ElevenLabs Conversational AI agent. When set, the browser can open a
+    # short-lived signed WebSocket session; when empty, the server-orchestrated
+    # STT -> RAG -> TTS pipeline is the voice agent.
+    elevenlabs_agent_id: str = Field(default="", pattern=r"^$|^[A-Za-z0-9_-]{1,64}$")
+    # Shared secret for the agent's server-side RAG tool. Empty means the tool
+    # endpoint is closed (fail closed) rather than an unauthenticated LLM proxy.
+    voice_agent_tool_secret: str = ""
+    # The phrase that starts a voice turn. Chosen in docs/VOICE_FIRST.md; it is
+    # stripped from the transcript before the RAG query is built.
+    voice_wake_phrase: str = Field(default="hey infotrust", pattern=r"^[A-Za-z0-9 ]{2,40}$")
     voice_token_secret: str = ""
     voice_token_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
     voice_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
@@ -76,6 +97,11 @@ class Settings(BaseSettings):
     rate_limit_qa_per_minute: int = Field(default=20, ge=1, le=10_000)
     rate_limit_voice_per_minute: int = Field(default=10, ge=1, le=10_000)
     rate_limit_submissions_per_hour: int = Field(default=20, ge=1, le=10_000)
+    # Authentication endpoints are cheap but unauthenticated; bound token checks
+    # and development token minting per client so they cannot be used as a free
+    # amplification surface (each /auth/me triggers a JWKS lookup at most once
+    # per cache lifespan, but failed tokens still cost a verification attempt).
+    rate_limit_auth_per_minute: int = Field(default=30, ge=1, le=10_000)
     rate_limit_provider_concurrency: int = Field(default=4, ge=1, le=256)
     blockchain_rpc_url: str = "https://arb1.arbitrum.io/rpc"
     blockchain_chain_id: int = 42161
@@ -124,6 +150,10 @@ class Settings(BaseSettings):
             )
         if self.app_env == "production" and self.ai_mock_mode:
             raise ValueError("AI_MOCK_MODE cannot be enabled in production; production must fail safely rather than serving mock assessments")
+        if self.elevenlabs_agent_id and not self.elevenlabs_api_key.strip():
+            raise ValueError("ELEVENLABS_API_KEY is required when ELEVENLABS_AGENT_ID is set")
+        if self.elevenlabs_base_url and not self.elevenlabs_base_url.startswith("https://"):
+            raise ValueError("ELEVENLABS_BASE_URL must use https")
         if self.assessment_provider.lower() == "jev" and not self.jev_enabled:
             raise ValueError("ASSESSMENT_PROVIDER cannot be 'jev' when JEV_ENABLED is false; JEV must remain disabled until approved and live-tested")
         if self.jev_enabled and self.jev_model in {"jev-latest", "jev-preview"}:
