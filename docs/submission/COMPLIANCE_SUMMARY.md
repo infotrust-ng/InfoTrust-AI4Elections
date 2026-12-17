@@ -1,6 +1,6 @@
 # InfoTrust — AI4Elections compliance summary (for judges)
 
-Status keys: **PASS** (evidence exists) · **PARTIAL** · **FAIL** · **BLOCKED** · **NOT TESTED**. Date: 2026-12-13 (readiness review).
+Status keys: **PASS** (evidence exists) · **PARTIAL** · **FAIL** · **BLOCKED** · **NOT TESTED**. Date: 2026-12-13 (readiness review); updated 2026-12-17 (demo link and current production verification).
 Full evidence: `EVALUATION_REPORT.md`, `SAFETY_AND_LIMITATIONS.md`, `MODEL_CARD.md`, `DATASHEET.md`.
 
 ## General technical rules
@@ -10,7 +10,7 @@ Full evidence: `EVALUATION_REPORT.md`, `SAFETY_AND_LIMITATIONS.md`, `MODEL_CARD.
 | 2 No live systems | PASS, with one disclosed boundary case | No access to, testing of or integration with electoral systems. 17 public INEC web pages were read once as candidate evidence (rate-limited); organiser confirmation requested |
 | 3 Authorised data only | PARTIAL (licence pending) | Synthetic data plus public pages; no personal data. Redistribution of the public INEC pages is unconfirmed: the full text is withheld from the current tree (manifest and hashes; labels cite by hash-checked reference; 2.6k characters of short attributed fixture excerpts remain) but remains in earlier public product commits; organiser confirmation requested (Datasheet) |
 | 4 Human oversight | PASS | Only authorised reviewers publish; uploads get private "preliminary" results; audit log on every decision |
-| 5 Working prototype | PASS (local), PARTIAL (live AI) | Runs from the README (API, workers, PostgreSQL, Redis, PWA); live AI provider unavailable at submission, so the safe test mode is shown and labelled |
+| 5 Working prototype | PASS (local), PARTIAL (live AI) | Runs from the README (API, workers, PostgreSQL, Redis, PWA). Production is deployed at `d78da59` with Gemini QA and ElevenLabs voice configured (verified 2026-12-17), but grounded retrieval-reaching questions returned `RETRIEVAL_UNAVAILABLE` in the latest recorded verification (2026-12-14); the safe test mode is shown and labelled |
 | 6 Limits and safeguards documented | PASS | Safety & Limitations, Model Card |
 | 7 Winning is not approval | PASS | Stated in README and Safety statement (the demo film's closing card does not repeat it) |
 
@@ -29,8 +29,8 @@ Full evidence: `EVALUATION_REPORT.md`, `SAFETY_AND_LIMITATIONS.md`, `MODEL_CARD.
 | 1D media screening assistant | PASS | Metadata and C2PA presence plus investigation steps; no deepfake verdicts |
 
 ## Submission package
-Problem statement PASS · Methodology PASS · Evaluation evidence PASS (screenshots/recording: see demo) · Model Card PASS ·
-Safety & Limitations PASS (signed by the team representative, 13 December 2026) · Datasheet PASS · README PASS · Demo video: 3-minute film produced (script in `DEMO_VIDEO_SCRIPT.md`), public link pending ·
+Problem statement PASS · Methodology PASS · Evaluation evidence PASS (recording: see demo video) · Model Card PASS ·
+Safety & Limitations PASS (signed by the team representative, 13 December 2026) · Datasheet PASS · README PASS · Demo video: [InfoTrust-Captioned-NG.mp4](https://github.com/infotrust-ng/InfoTrust-AI4Elections/releases/download/demo-video/InfoTrust-Captioned-NG.mp4) (≤3 min, captioned, 1280×720; script in `DEMO_VIDEO_SCRIPT.md`) ·
 Forked repository: https://github.com/infotrust-ng/InfoTrust-AI4Elections (fork of the organisers' template).
 
 ## Known limitations (short)
