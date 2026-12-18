@@ -48,21 +48,21 @@ class Settings(BaseSettings):
     embedding_api_url: str = Field(default="", max_length=2048)
     embedding_api_key: str = ""
     embedding_model: str = Field(
-        default="BAAI/bge-m3",
+        default="gemini-embedding-2",
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$",
     )
     embedding_dimensions: int = Field(default=1024, ge=64, le=4096)
-    embedding_version: str = Field(default="bge-m3-v1", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-    embedding_api_style: str = Field(default="openai", pattern=r"^(openai|huggingface)$")
+    embedding_version: str = Field(default="gemini-embedding-2-ctx1", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    embedding_api_style: str = Field(default="gemini", pattern=r"^(gemini|openai|huggingface)$")
     embedding_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
-    passage_max_chars: int = Field(default=1200, ge=200, le=4000)
-    passage_overlap_chars: int = Field(default=150, ge=0, le=1000)
+    # Chunks overlap by 10%.
+    passage_max_chars: int = Field(default=800, ge=200, le=4000)
+    passage_overlap_chars: int = Field(default=80, ge=0, le=1000)
     ai_text_triage_enabled: bool = False
     ai_claim_extraction_enabled: bool = False
     allow_live_claim_extraction_tests: bool = False
     ai_mock_mode: bool = False
-    assessment_provider: str = "gemini"
     jev_enabled: bool = False
     jev_endpoint: str = ""
     jev_api_key: str = ""
@@ -209,8 +209,6 @@ class Settings(BaseSettings):
             raise ValueError("ELEVENLABS_API_KEY is required when ELEVENLABS_AGENT_ID is set")
         if self.elevenlabs_base_url and not self.elevenlabs_base_url.startswith("https://"):
             raise ValueError("ELEVENLABS_BASE_URL must use https")
-        if self.assessment_provider.lower() == "jev" and not self.jev_enabled:
-            raise ValueError("ASSESSMENT_PROVIDER cannot be 'jev' when JEV_ENABLED is false; JEV must remain disabled until approved and live-tested")
         if self.jev_enabled and self.jev_model in {"jev-latest", "jev-preview"}:
             warnings.warn(
                 f"Configured JEV_MODEL '{self.jev_model}' is a moving alias. Pin a versioned model "
