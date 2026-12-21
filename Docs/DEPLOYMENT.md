@@ -162,10 +162,12 @@ Without approved evidence the platform must return `INSUFFICIENT_EVIDENCE` (or
 `REVIEW_REQUIRED`); it is not allowed to invent a verdict from world knowledge.
 
 **Wake phrase.** “Hey InfoTrust” is a spoken opener **inside** the voice
-interface, not an always-on wake word. Opening the orb (or pressing `V`) is what
-requests microphone permission; browsers do not allow a page to open the
-microphone silently on load. An always-on “Hey InfoTrust” listener would be a
-separate, opt-in feature (local wake-word model + explicit consent).
+interface. Opening the orb (or pressing `V`) is what requests microphone permission;
+browsers do not allow a page to open the microphone silently on load. Listening for
+“InfoTrust” while voice is closed is the separate, opt-in **Hands-free** switch: a
+local wake-word model, off by default, with consent text beside the switch (see
+`Docs/VOICE_FIRST.md`, *Hands-free*). Vercel must serve `.wasm` files as
+`application/wasm` (its default).
 
 ---
 
