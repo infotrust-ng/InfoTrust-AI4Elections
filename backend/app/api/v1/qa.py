@@ -25,9 +25,11 @@ from app.modules.ai.awaited_result import WHEN_IS_IT, asks_who_won
 from app.modules.ai.chambers import AS_NATIONAL_ASSEMBLY, asks_chamber_date
 from app.modules.ai.config import GeminiConfig
 from app.modules.ai.language import LanguagePipeline
+from app.modules.ai.local_answer import local_wording
 from app.modules.ai.providers.groq import BackupLanguageProvider, BackupQAProvider, GroqConfig, GroqProvider
 from app.modules.ai.providers.language import GeminiLanguageProvider
 from app.modules.ai.providers.qa import MockQAProvider, create_gemini_qa_provider
+from app.modules.ai.providers.promptly import SLOW_TEXT, SecondChanceLanguage, SecondChanceTranslation
 from app.modules.ai.providers.translation import GeminiTranslationProvider
 from app.modules.ai.qa import QuestionAnsweringPipeline
 from app.modules.ai.follow_up import MAX_EARLIER, without_link
@@ -37,7 +39,7 @@ from app.modules.ai.qa_schemas import (
 from app.modules.ai.spoken_answer import UNDATED_GUIDANCE
 from app.modules.ai.translation import TranslationPipeline
 from app.schemas.common import DataEnvelope
-from app.services.answer_cache import answer_cache, answer_key
+from app.services.answer_cache import answer_cache, answer_key, same_question_key
 from app.services.document_lifecycle import record_conflict
 from app.services.embeddings import embed_query, embedding_configured
 from app.services.evidence_gate import select_evidence
@@ -51,6 +53,7 @@ from app.modules.ai.turns import check_reply, turn_type
 from app.services.contest_names import read_contest_names
 from app.services.query_analysis import analyze_question
 from app.services.temporal_query import LAGOS
+from app.services.prepared_answers import prepared_answer
 from app.services.voice import bind_speech, speech_binding
 
 logger = logging.getLogger(__name__)
@@ -83,8 +86,9 @@ def get_qa_pipeline(settings: Settings) -> QuestionAnsweringPipeline:
         )
         groq_key = settings.groq_api_key.strip()
         # With a backup, one quick retry is enough before switching provider.
-        provider = create_gemini_qa_provider(cfg, **({"max_attempts": 2} if groq_key else {}))
-        language_provider = GeminiLanguageProvider(cfg)
+        provider = create_gemini_qa_provider(
+            cfg, slow_after=SLOW_TEXT, **({"max_attempts": 2} if groq_key else {}))
+        language_provider = SecondChanceLanguage(GeminiLanguageProvider(cfg))
         if groq_key:
             backup = GroqProvider(GroqConfig(api_key=groq_key, model=settings.groq_model))
             provider = BackupQAProvider(provider, backup)
@@ -95,7 +99,7 @@ def get_qa_pipeline(settings: Settings) -> QuestionAnsweringPipeline:
         # it must never become evidence sufficiency or a silent English answer.
         language_pipeline = LanguagePipeline(language_provider)
         translation_pipeline = TranslationPipeline(
-            GeminiTranslationProvider(cfg),
+            SecondChanceTranslation(GeminiTranslationProvider(cfg)),
             language_pipeline,
         )
         return QuestionAnsweringPipeline(
@@ -276,7 +280,7 @@ def answer_for_voice(
 def _answer_in_conversation(body: AskQuestionInput, request: Request, db: Session, settings: Settings, slot):
     """Read misheard or misspelt election names correctly, keeping the voter's own words."""
     if body.selected_language not in (None, "en"):
-        return _answer_follow_up(body, request, db, settings, slot)
+        return _answer_turn(body, request, db, settings, slot)  # those names are English mishearings
     read = body.model_copy(update={
         "text": read_contest_names(body.text),
         "earlier_questions": [e.model_copy(update={"question": read_contest_names(e.question)})
@@ -307,7 +311,7 @@ def _answer_turn(body: AskQuestionInput, request: Request, db: Session, settings
         if isinstance(result, dict):
             data = result["data"]
             data.update(original_question=body.text, understood_as=last, turn={"type": "more"})
-            if data.get("speech") and body.entered_by == "voice":
+            if (data.get("speech") or {}).get("language") == "en" and body.entered_by == "voice":
                 whole = " ".join(block["text"]["text"] for block in data.get("display", []))
                 data["speech"] = bind_speech(whole, data["speech"]["language"], settings) or data["speech"]
         return result
@@ -315,8 +319,8 @@ def _answer_turn(body: AskQuestionInput, request: Request, db: Session, settings
     if kind != "check" or not isinstance(result, dict):
         return result
     data = result["data"]
-    if data.get("outcome") not in ("answered", "partially_answered"):
-        return result
+    if data.get("outcome") not in ("answered", "partially_answered") or data.get("local"):
+        return result  # "Yes, that's right." is English; never put it before another language
     reply = check_reply(body.text, [item["text"]["text"] for item in data.get("statements", [])])
     if reply is None:
         return result
@@ -337,9 +341,10 @@ def _answer_follow_up(body: AskQuestionInput, request: Request, db: Session, set
     """Complete a follow-up first, so search, checks and reuse all see the whole question."""
     full = None
     english = body.selected_language in (None, "en")
-    if body.earlier_questions and english:
+    if body.earlier_questions:
         with slot():
-            full = get_qa_pipeline(settings).complete_follow_up(body.text, body.earlier_questions)
+            full = get_qa_pipeline(settings).complete_follow_up(
+                body.text, body.earlier_questions, body.selected_language or "en")
     if not full and english:
         # Searching for "And who won the presidential election?" missed what the plain
         # question finds. Without a chosen language, "so" stays: it is also a Hausa word.
@@ -386,6 +391,30 @@ def _answer(body: AskQuestionInput, request: Request, db: Session, settings: Set
             return _answer_question(body, request, db, settings, remember=remember)
 
 
+def _worded(response: QAResponse, body: AskQuestionInput, db: Session, settings: Settings) -> dict:
+    """The words for this person: on the screen in their language, and to be spoken.
+
+    Binds online speech to this exact validated answer text (see services/voice.py).
+    """
+    asked_aloud = body.entered_by == "voice"
+    speech, local = speech_binding(response, settings, conversation=asked_aloud), local_wording(response)
+    ready = None
+    if asked_aloud:
+        try:
+            ready = prepared_answer(db, response, body.text, datetime.now(timezone.utc))
+        except Exception as error:  # noqa: BLE001 - other words for an answer must never cost the answer
+            logger.warning("voice.prepared.failed", extra={"voice": {"error_type": type(error).__name__}})
+            db.rollback()
+    if ready:
+        speech = bind_speech(ready, response.original_language, settings)
+        if local:
+            # A person translated these words, or approved the translation.
+            left_out = ("machine_translation", "translation_unavailable")
+            local |= {"answer": ready, "caveats": [text for text, item in zip(local["caveats"], response.caveats, strict=True)
+                                                   if item.key not in left_out]}
+    return {"speech": speech, "local": local}
+
+
 def _reused(ready: QAResponse, body: AskQuestionInput, request: Request, db: Session, settings: Settings):
     correlation_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
     response = ready.model_copy(update={
@@ -396,8 +425,7 @@ def _reused(ready: QAResponse, body: AskQuestionInput, request: Request, db: Ses
         db, settings=settings, correlation_id=correlation_id, question_id=response.question_id,
         question_text=body.text, language=response.original_language, outcome=response.outcome,
         candidates=[], selection=None, retriever="reused", response_diagnostics=response.diagnostics)
-    data = response.model_dump(mode="json")
-    data["speech"] = speech_binding(response, settings, conversation=body.entered_by == "voice")
+    data = response.model_dump(mode="json") | _worded(response, body, db, settings)
     return {"data": data, "request_id": correlation_id}
 
 
@@ -492,7 +520,7 @@ def _answer_question(
             response = pipeline.answer(plan, [])
             data = response.model_dump(mode="json")
             persist_trace(outcome=response.outcome, response_diagnostics=response.diagnostics)
-            data["speech"] = speech_binding(response, settings, conversation=body.entered_by == "voice")
+            data |= _worded(response, body, db, settings)
             return {"data": data, "request_id": correlation_id}
         try:
             started = perf_counter()
@@ -606,7 +634,25 @@ def _answer_question(
                 },
             )
 
-    response: QAResponse = pipeline.answer(plan, evidence)
+    shared = None
+    cache = answer_cache(settings) if settings.gemini_api_key.strip() else None
+    if cache is not None and selection is not None and selection.sufficient:
+        try:
+            shared = same_question_key(db, settings, plan, selection.analysis, evidence, question.asked_at)
+        except Exception as error:  # noqa: BLE001 - reuse is optional and must never cost an answer
+            logger.warning("qa.reuse.unavailable", extra={"qa": {"error_type": type(error).__name__}})
+            db.rollback()
+    known = cache.get(shared) if shared else None
+    if known is not None:
+        logger.info("qa.reuse.same_question", extra={"qa": {"language": plan.language}})
+        response = known.model_copy(update={
+            "question_id": question.question_id, "original_question": plan.question.text,
+            "diagnostics": known.diagnostics.model_copy(update={"correlation_id": correlation_id}),
+        })
+    else:
+        response = pipeline.answer(plan, evidence)
+        if shared:
+            cache.put(shared, response)
     if response.outcome == "unavailable":
         categories = {"RATE_LIMIT": "rate_limit", "PROVIDER_TIMEOUT": "timeout",
                       "PROVIDER_UNAVAILABLE": "unavailable", "PROVIDER_REJECTED": "rejected",
@@ -637,6 +683,5 @@ def _answer_question(
     persist_trace(outcome=response.outcome, response_diagnostics=response.diagnostics)
     if remember is not None:
         remember(response)
-    # Binds online speech to this exact validated answer text (see services/voice.py).
-    data["speech"] = speech_binding(response, settings, conversation=body.entered_by == "voice")
+    data |= _worded(response, body, db, settings)
     return {"data": data, "request_id": correlation_id}

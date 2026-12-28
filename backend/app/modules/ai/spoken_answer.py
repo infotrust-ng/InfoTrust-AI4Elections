@@ -29,7 +29,7 @@ _LOWER = frozenset("a all an any at each if in it no on the there they this to v
 
 
 def spoken_answer(response: QAResponse) -> str:
-    """The text to speak. Always English: translations are shown, never read out."""
+    """The English text to speak. See ``local_answer`` for the other languages."""
     said: list[str] = []
     if response.clarifications:
         said += [prompt.prompt.text for prompt in response.clarifications]
@@ -43,7 +43,8 @@ def spoken_answer(response: QAResponse) -> str:
         by = _named([sources[item] for item in statement.source_ids])
         text = statement.text.text
         if by != named:
-            text = f"According to {by}, {_continue(text)}"
+            # "INEC's published last day was ..." names the source already.
+            text = text if text.startswith("INEC's ") else f"According to {by}, {_continue(text)}"
             named = by
         said.append(f"This may be out of date. {text}" if statement.outdated else text)
     if response.statements:

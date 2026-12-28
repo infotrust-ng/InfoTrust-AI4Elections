@@ -41,6 +41,9 @@ export interface VoiceAnswer {
   /** Publisher/URL citations from the grounded QA response, shown (not read) in voice mode. */
   sources?: Array<{ publisher?: string; url?: string }>;
   understood_as?: string;
+  original_language?: string;
+  /** The answer and its notices in the person's language. The only version there is when its voice is switched off. */
+  local?: { answer?: string | null; caveats?: string[] } | null;
   clarifications?: Array<{ kind?: string }>;
 }
 
@@ -60,6 +63,9 @@ export interface RecorderLike {
 
 export interface Playback {
   done: Promise<void>;
+  /** Silent at once, and able to go on from the same place. */
+  pause(): void;
+  resume(): void;
   stop(): void;
   /** Level of the generated answer audio while it plays, when supported. */
   readonly level?: LevelSource | null;

@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Mic, RotateCcw, X } from 'lucide-react';
+import { Mic, MicOff, RotateCcw, X } from 'lucide-react';
 import { useApi } from '../../context/ApiContext';
 import { defaultApiClient } from '../../services/api';
 import { loadVoiceStatus } from '../../services/voiceStatus';
-import { createMicRecorder, playAudio } from '../../services/voiceRecorder';
+import { createConversationMic } from '../../services/conversationMic';
+import { encodeOpus } from '../../services/opus';
+import { playAudio } from '../../services/voiceRecorder';
 import { makeCuePlayer } from '../../services/voiceCue';
 import { VoiceSession, VoicePhase } from '../../services/voiceSession';
 import type { VoiceAnswer } from '../../services/voiceAssistant';
@@ -18,9 +20,16 @@ const CAPTION: Record<VoicePhase, string> = {
   requesting: 'Waiting for microphone permission…',
   listening: 'Listening — ask your question, then pause.',
   thinking: '',
-  speaking: 'Speaking the verified answer…',
+  speaking: 'Speaking…',
   error: 'Something needs your attention.',
   unavailable: 'Voice is unavailable on this deployment.',
+};
+
+/** What InfoTrust says is only a verified answer when an approved source answered the question. */
+const ANSWER_TITLE: Record<string, string> = {
+  answered: 'Verified answer',
+  partially_answered: 'Verified answer to part of your question',
+  needs_clarification: 'InfoTrust needs to know',
 };
 
 interface VoiceModeProps {
@@ -49,10 +58,11 @@ export const VoiceMode: React.FC<VoiceModeProps> = ({ open, onClose, autoStart =
     () =>
       new VoiceSession({
         checkStatus: () => loadVoiceStatus(),
-        createRecorder: createMicRecorder,
-        transcribe: async (recording, language) =>
-          (await defaultApiClient.transcribeVoice(recording.audio, recording.mimeType, recording.durationMs, language)).data,
-        ask: (text, language, earlier) =>
+        createMic: createConversationMic,
+        compress: encodeOpus,
+        transcribe: async (recording, signal, expected) =>
+          (await defaultApiClient.transcribeVoice(recording.audio, recording.mimeType, recording.durationMs, expected, { signal })).data,
+        ask: (text, language, earlier, signal) =>
           live.current.askQaAction({
             text,
             selected_language: language,
@@ -61,11 +71,12 @@ export const VoiceMode: React.FC<VoiceModeProps> = ({ open, onClose, autoStart =
             // the answer spoken before it is applied to anything.
             transcript_confirmed: true,
             ...(earlier.length ? { earlier_questions: earlier } : {}),
-          }) as unknown as Promise<VoiceAnswer>,
-        synthesize: (binding) => defaultApiClient.speakAnswer(binding),
+          }, signal) as unknown as Promise<VoiceAnswer>,
+        synthesize: (binding, signal) => defaultApiClient.speakAnswer(binding, { signal }),
         play: playAudio,
         isOnline: () => live.current.isOnline && navigator.onLine,
         cue: makeCuePlayer(),
+        introduce: true,
       }),
     []
   );
@@ -154,29 +165,35 @@ export const VoiceMode: React.FC<VoiceModeProps> = ({ open, onClose, autoStart =
         <VoiceOrb
           phase={snap.phase}
           level={snap.level}
-          onClick={() => {
-            if (snap.phase === 'listening' || snap.phase === 'requesting') engine.stop();
-            else if (snap.phase === 'thinking' || snap.phase === 'speaking') return;
-            else void engine.start();
-          }}
+          onClick={() => engine.tap()}
         />
 
         <p className="voice-caption" aria-live="polite">
           {/* The orb shows this phase by itself; only screen readers need the words. */}
           {caption || <span className="sr-only">Checking</span>}
+          {snap.phase === 'speaking' && (snap.tapToInterrupt || !snap.micOpen) && ' Tap the orb to interrupt.'}
+        </p>
+
+        {/* Not read out by itself: a screen reader would be talking into the open microphone. */}
+        <p className="voice-mic" data-open={snap.micOpen} data-testid="voice-mic">
+          {snap.micOpen ? <Mic className="h-3.5 w-3.5" aria-hidden="true" /> : <MicOff className="h-3.5 w-3.5" aria-hidden="true" />}
+          <span>{snap.micOpen ? 'Microphone open' : `Microphone off${snap.phase === 'idle' && !snap.message ? '. Tap the orb to talk.' : ''}`}</span>
         </p>
 
         <div className="w-full max-w-2xl space-y-3">
           {snap.transcript && (
-            <p className="voice-transcript" aria-label="You said">
+            <p className="voice-transcript" aria-label="You said" lang={snap.language ?? undefined}>
               “{snap.transcript}”
             </p>
           )}
 
           {snap.answer && (
             <div className="voice-answer" aria-live="polite">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/80">Verified answer</p>
-              <p className="mt-1.5 whitespace-pre-line">{snap.answer}</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/80">{ANSWER_TITLE[snap.outcome] ?? 'No verified answer'}</p>
+              <p className="mt-1.5 whitespace-pre-line" lang={snap.language ?? undefined}>{snap.answer}</p>
+              {snap.notes.length > 0 && (
+                <p className="mt-2 text-xs leading-relaxed text-emerald-200/80">{snap.notes.join(' ')}</p>
+              )}
               {snap.sources.length > 0 && (
                 <div className="mt-3 flex flex-wrap">
                   {snap.sources.map((source, index) => (
@@ -188,6 +205,7 @@ export const VoiceMode: React.FC<VoiceModeProps> = ({ open, onClose, autoStart =
                       rel="noreferrer noopener"
                     >
                       {source.publisher || 'Approved source'}
+                      {source.when && ` · ${source.when}`}
                     </a>
                   ))}
                 </div>
@@ -206,10 +224,11 @@ export const VoiceMode: React.FC<VoiceModeProps> = ({ open, onClose, autoStart =
             type="button"
             className="voice-control"
             onClick={() => {
-              if (snap.phase === 'listening' || snap.phase === 'requesting') engine.stop();
+              if (listening || snap.phase === 'requesting') engine.stop();
+              else if (snap.phase === 'thinking' || snap.phase === 'speaking') engine.interrupt();
               else void engine.start();
             }}
-            disabled={snap.phase === 'requesting' || snap.phase === 'thinking' || snap.phase === 'speaking'}
+            disabled={snap.phase === 'requesting'}
           >
             <Mic className="h-4 w-4" aria-hidden="true" />
             <span>
@@ -244,13 +263,19 @@ export const VoiceMode: React.FC<VoiceModeProps> = ({ open, onClose, autoStart =
         <details className="voice-privacy">
           <summary>Privacy</summary>
           <p>
-            Your recording is sent to InfoTrust’s online speech service to be transcribed. InfoTrust does not
-            store it; the speech service may keep it under its own terms. Your last three questions are
-            remembered only until you close this screen.
+            The microphone stays open during the whole conversation, also while InfoTrust is speaking, so that
+            you can interrupt. It closes when you close this screen, press “Stop listening” or say nothing for
+            about 20 seconds. The screen always shows whether it is open, and one tap opens it again.
           </p>
           <p>
-            With Hands-free on, the microphone stays open while InfoTrust is on screen. The sound is checked on
-            this device only, and nothing is sent until voice opens.
+            The sound is checked on this device. Only when it hears you speak, or you press “Send now”, is that
+            recording sent to InfoTrust’s online speech service to be transcribed. InfoTrust does not store it;
+            the speech service may keep it under its own terms. Your last three questions are remembered only
+            until you close this screen.
+          </p>
+          <p>
+            With Hands-free on, the microphone also stays open while voice is closed and InfoTrust is on screen.
+            That sound is checked on this device only, and nothing is sent until voice opens.
           </p>
         </details>
 

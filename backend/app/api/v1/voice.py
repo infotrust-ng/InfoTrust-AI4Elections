@@ -44,6 +44,13 @@ def get_voice_provider(settings: AppConfig) -> GeminiVoiceProvider:
     return voice_service.build_voice_provider(settings)
 
 
+def get_speech_provider(settings: AppConfig, language: str):
+    """The provider that speaks ``language``; the usual one unless it cannot."""
+    if voice_service.has_own_speaker(settings, language):
+        return voice_service.build_voice_provider(settings, language)
+    return get_voice_provider(settings)
+
+
 class SpeakInput(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     language: Language
@@ -274,9 +281,15 @@ async def transcribe(
     request: Request,
     settings: AppConfig,
     language: Annotated[Language | None, Query()] = None,
+    hint: Annotated[Language | None, Query()] = None,
     duration_ms: Annotated[int | None, Query(ge=1, le=600_000)] = None,
 ):
-    """Audio body in (Content-Type = audio MIME), transcript out. Never answers."""
+    """Audio body in (Content-Type = audio MIME), transcript out. Never answers.
+
+    ``hint`` is the language of the conversation so far. It helps the speech service to hear
+    the words and nothing else: a sentence in another language is still returned as that
+    language. ``language`` settles the language, whatever the words are.
+    """
     if not voice_service.voice_configured(settings):
         return _unavailable(request, "VOICE_NOT_CONFIGURED")
     audio = await _read_capped(request, settings.voice_max_upload_bytes)
@@ -287,7 +300,8 @@ async def transcribe(
         provider = get_voice_provider(settings)
         async with provider_slot_async(settings):
             result = await run_in_threadpool(
-                voice_service.transcribe, provider, audio, request.headers.get("content-type"), duration_ms, language, settings
+                voice_service.transcribe, provider, audio, request.headers.get("content-type"), duration_ms, language,
+                settings, hint=hint,
             )
     except voice_service.VoiceRequestRejected as error:
         return _rejected(request, error)
@@ -302,7 +316,7 @@ def speak(body: SpeakInput, request: Request, settings: AppConfig):
     if not voice_service.voice_configured(settings):
         return _unavailable(request, "VOICE_NOT_CONFIGURED")
     try:
-        provider = get_voice_provider(settings)
+        provider = get_speech_provider(settings, body.language)
         # Words already spoken are reused without waiting for the speech service.
         wav = voice_service.cached_speech(
             provider, body.text, body.language, body.speech_token, settings

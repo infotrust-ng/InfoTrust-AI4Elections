@@ -20,6 +20,7 @@ never question text, evidence text or credentials.
 from __future__ import annotations
 
 import logging
+from threading import BoundedSemaphore
 from time import monotonic
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -29,11 +30,14 @@ from .awaited_result import WHEN_IS_IT, still_ahead
 from .chambers import AS_NATIONAL_ASSEMBLY, NOTE as CHAMBER_NOTE
 from .contact_details import garbled_number, number_list, phone_numbers, with_exception
 from .countdown import countdown_event, days_left
+from .expired import collection_ended, election_passed, ended
 from .follow_up import completed_question, needs_earlier
 from .handoff import HIGH_IMPACT_TOPICS
 from .language import LanguagePipeline
-from .plain_english import is_plain_english
+from .plain_english import is_clear_pidgin, is_plain_english
+from .kept_translations import keep, recall
 from .providers.base import ProviderError
+from .providers.promptly import beside
 from .providers.qa import ProviderReply, QAProvider
 from .qa_prompts import ANSWER_VERSION, UNDERSTAND_VERSION
 from .qa_schemas import (
@@ -65,6 +69,7 @@ from .qa_validation import (
     CAVEATS,
     HEADLINES,
     REPORT_FINDINGS,
+    clarification,
     is_outdated,
     protected_spans,
     question_clarifications,
@@ -75,12 +80,15 @@ from .qa_validation import (
 )
 from .schemas import TextInput
 from .source_steps import are_voting_steps, asks_how_to_vote, asks_remote_voting, use_source_steps
+from .spoken_language import makes_sense
 from .translation import TranslationPipeline
+from .translation_prompts import VERSION as TRANSLATION_VERSION
 from .translation_schemas import TranslationRequest
 
 logger = logging.getLogger("app.modules.ai.qa")
 
 MAX_EVIDENCE = 12
+MAX_TRANSLATIONS_AT_ONCE = 4  # the service allows only so many requests a minute
 MAX_EVIDENCE_CHARS = 40_000  # bounds the model request; Gemini inline limit is 20 MB
 _TRANSLATABLE = ("pcm", "ha", "yo", "ig")
 _PRESERVED = ("names", "locations", "dates", "numbers", "negation")
@@ -100,6 +108,7 @@ QA_PIPELINE_CODES: tuple[str, ...] = (
     "language_not_selected",
     "no_citable_evidence",
     "published_reports_disagree",
+    "speech_not_understood",
     "translation_error",
     "translation_not_configured",
     "translation_rejected",
@@ -148,20 +157,20 @@ class QuestionAnsweringPipeline:
 
     def complete_follow_up(self, text: str, earlier: list[EarlierQuestion], language: str = "en") -> str | None:
         """The whole question behind a follow-up, or None to take the words as they are."""
-        if language != "en" or not needs_earlier(text, earlier):
-            return None  # the word checks only know English
+        if not needs_earlier(text, earlier, language):
+            return None
         start, full, code = monotonic(), None, None
         try:
             reply = self.provider.complete(FollowUpRequest(
                 question=text, earlier_questions=earlier, language=language))
             full = completed_question(text, earlier, ModelFollowUp.model_validate(
-                reply.value.model_dump(), strict=True))
+                reply.value.model_dump(), strict=True), language)
         except ProviderError as error:
             code = error.code
         except Exception as error:  # noqa: BLE001 - memory is a help and must never cost an answer
             code = type(error).__name__
         logger.info("qa.follow_up", extra={"qa": {
-            "completed": full is not None, "code": code, "earlier": len(earlier),
+            "completed": full is not None, "code": code, "earlier": len(earlier), "language": language,
             "elapsed_ms": round((monotonic() - start) * 1000, 1)}})
         return full
 
@@ -198,6 +207,8 @@ class QuestionAnsweringPipeline:
             self._log("qa.prepare", question, status, result.codes, start)
             return result
 
+        # Both steps need only the question, so neither waits for the other.
+        translated_question = self._translate_question(question, language)
         try:
             reply = self.provider.understand(
                 UnderstandingRequest(
@@ -227,6 +238,11 @@ class QuestionAnsweringPipeline:
             HIGH_IMPACT_TOPICS.intersection(understanding.topics)
         )
         if understanding.intent == "not_electoral":
+            if question.entered_by == "voice" and not makes_sense(question.text, unsure=True):
+                # Not off topic: the speech service wrote down something nobody said.
+                codes.append("speech_not_understood")
+                return plan("needs_clarification", understanding, high_impact=high_impact,
+                            clarifications=[clarification("say_again")])
             return plan("out_of_scope", understanding, high_impact=high_impact)
         clarifications = question_clarifications(
             question.text,
@@ -248,17 +264,9 @@ class QuestionAnsweringPipeline:
         # the question was not English and a translation pipeline is available,
         # add a translated English query as a best-effort second rendering.
         # Failure never blocks retrieval; it is recorded as a diagnostic.
-        if language not in ("en", "und") and self.translation_pipeline is not None:
+        if translated_question is not None:
             try:
-                translation = self.translation_pipeline.run(TranslationRequest(
-                    content_id=uuid5(
-                        NAMESPACE_URL, f"{question.question_id}/retrieval-translation"
-                    ),
-                    original_text=question.text,
-                    source_language=language,
-                    target_language="en",
-                    protected_spans=protected_spans(question.text),
-                ))
+                translation = translated_question()
                 if translation.status == "review_required" and translation.translated_text:
                     translated = translation.translated_text
                     if translated != question.text and all(
@@ -284,6 +292,18 @@ class QuestionAnsweringPipeline:
         )
         return plan("ready", understanding, high_impact=high_impact, retrieval=retrieval)
 
+    def _translate_question(self, question: QuestionInput, language: str):
+        """Starts the English translation of the question; None if it needs none."""
+        if language in ("en", "und") or self.translation_pipeline is None:
+            return None
+        return beside(lambda: self.translation_pipeline.run(TranslationRequest(
+            content_id=uuid5(NAMESPACE_URL, f"{question.question_id}/retrieval-translation"),
+            original_text=question.text,
+            source_language=language,
+            target_language="en",
+            protected_spans=protected_spans(question.text),
+        )))
+
     def _plan_without_ai(self, question: QuestionInput, codes: list[str], start: float) -> QuestionPlan:
         """Every model failed, but the question is one the approved steps answer."""
         understanding = ModelQuestionUnderstanding(
@@ -308,6 +328,8 @@ class QuestionAnsweringPipeline:
         if asks_how_to_vote(question.text) or (  # saves a model call
                 self.skip_detection_for_plain_english and is_plain_english(question.text)):
             return "en", "detected", None, False
+        if self.skip_detection_for_plain_english and is_clear_pidgin(question.text):
+            return "pcm", "detected", None, False
         if self.language_pipeline is None:
             codes.append("language_not_selected")
             return "und", "unknown", None, True
@@ -439,8 +461,17 @@ class QuestionAnsweringPipeline:
             outcome = "answered"
         if outcome == "insufficient_evidence" and where is not None:
             return failed()
+        asked = [plan.question.text, *(query.text for query in plan.retrieval.queries)]
         if outcome in ("out_of_scope", "insufficient_evidence"):
-            return self._response(plan, outcome, audit, start, under_review=under_review)
+            for sid, e in by_local.items():
+                over = None if e.superseded else collection_ended(
+                    asked, [(e.publisher, e.excerpt)], plan.question.asked_at, [other.excerpt for other in selected])
+                if over:
+                    model = model.model_copy(update={"statements": [ModelStatement(text=over, source_ids=[sid])]})
+                    outcome = "answered"
+                    break
+            else:
+                return self._response(plan, outcome, audit, start, under_review=under_review)
 
         if outcome == "conflicting_evidence":
             return self._response(plan, outcome, audit, start, sources=selected,
@@ -471,11 +502,11 @@ class QuestionAnsweringPipeline:
             statements.append(statements[-1].model_copy(update={"text": PlainText(text=ahead, lang="en")}))
         if plan.as_national_assembly and statements:
             statements.append(statements[-1].model_copy(update={"text": PlainText(text=CHAMBER_NOTE, lang="en")}))
-        asked = [plan.question.text, *(query.text for query in plan.retrieval.queries)]
         if any(countdown_event(text) for text in asked):
             sentence = days_left(" ".join(s.text.text for s in statements), plan.question.asked_at)
             if sentence:
                 statements.append(statements[-1].model_copy(update={"text": PlainText(text=sentence, lang="en")}))
+        statements = _with_ended_periods(statements, selected, plan.question.asked_at)
         for conflict in model.conflicts:
             for sid in conflict.source_ids:
                 sources[by_local[sid].evidence_id] = by_local[sid]
@@ -495,14 +526,36 @@ class QuestionAnsweringPipeline:
             codes.append("translation_not_configured")
             return statements, "unavailable"
         translated = []
-        for index, statement in enumerate(statements):
-            text = statement.text.text
+        translator = getattr(self.translation_pipeline, "provider", None)
+        # Kept under the name of the model that wrote it. A model without a name keeps nothing.
+        writer = getattr(translator, "provider", None), getattr(translator, "model", None)
+        keeps = all(writer) and not translator.mock
+        few = BoundedSemaphore(MAX_TRANSLATIONS_AT_ONCE)
+
+        def key(text: str) -> tuple[str, ...]:
+            return *writer, TRANSLATION_VERSION, target, text
+
+        def translation(index: int, text: str):
+            def run():
+                with few:
+                    return self.translation_pipeline.run(TranslationRequest(
+                        content_id=uuid5(NAMESPACE_URL, f"{plan.question.question_id}/{index}"),
+                        original_text=text, source_language="en", target_language=target,
+                        protected_spans=protected_spans(text),
+                    ))
+            return beside(run)
+
+        # The same sentence was translated and checked before, or all are asked for at once:
+        # an answer of three sentences takes no longer than one of one.
+        before = [recall(*key(s.text.text)) if keeps else None for s in statements]
+        results = [None if known else translation(index, statement.text.text)
+                   for index, (statement, known) in enumerate(zip(statements, before, strict=True))]
+        for statement, known, result_of in zip(statements, before, results, strict=True):
+            if known:
+                translated.append(statement.model_copy(update={"translation": PlainText(text=known, lang=target)}))
+                continue
             try:
-                result = self.translation_pipeline.run(TranslationRequest(
-                    content_id=uuid5(NAMESPACE_URL, f"{plan.question.question_id}/{index}"),
-                    original_text=text, source_language="en", target_language=target,
-                    protected_spans=protected_spans(text),
-                ))
+                result = result_of()
             except Exception as error:  # noqa: BLE001 - fall back to English, never fail
                 # A fixed code keeps diagnostics in a closed set; the type goes to logs.
                 codes.append("translation_error")
@@ -518,6 +571,8 @@ class QuestionAnsweringPipeline:
             ):
                 codes.append("translation_rejected")
                 return statements, "unavailable"  # all or nothing: never mix languages
+            if keeps:
+                keep(result.translated_text, *key(statement.text.text))
             translated.append(statement.model_copy(
                 update={"translation": PlainText(text=result.translated_text, lang=target)}))
         return translated, "translated"
@@ -690,6 +745,21 @@ def _with_exact_contacts(statements, by_local) -> list[tuple[str, list[str]]]:
         complete = [item for item in result if item[0].startswith("You can call ")]
         result = [item for item in result if item in complete or not phone_numbers(item[0])]
     return result
+
+
+def _with_ended_periods(statements, selected, asked_at) -> list[AnswerStatement]:
+    """Statements about a period that is over give way to one sentence that says so."""
+    current: list[AnswerStatement] = []
+    for statement in statements:
+        text = statement.text.text
+        over = ended(text, [(e.publisher, e.excerpt) for e in selected if e.evidence_id in statement.source_ids],
+                     asked_at, [e.excerpt for e in selected])
+        if over is None:
+            current.append(statement)
+        said = over or election_passed(text, asked_at)
+        if said and said not in [s.text.text for s in current]:
+            current.append(statement.model_copy(update={"text": PlainText(text=said, lang="en")}))
+    return current
 
 
 def _report_conflict(evidence: list[QAEvidence]) -> bool:

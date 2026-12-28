@@ -518,6 +518,11 @@ export interface QAResponse {
   sources: QAAnswerSource[];
   caveats: QACaveat[];
   display: QADisplayBlock[];
+  /**
+   * Wording in the question's language: fixed sentences in the same order as clarifications and caveats,
+   * and the whole answer, unless part of it exists in English only. Null for English.
+   */
+  local?: { language: QALanguage; headline: string; clarifications: string[]; caveats: string[]; answer?: string | null } | null;
   /** Exact validated answer text the backend will speak, bound by an HMAC token. Null when not speakable. */
   speech?: QASpeechBinding | null;
 }
@@ -526,6 +531,26 @@ export interface QASpeechBinding {
   text: string;
   language: QALanguage;
   speech_token: string;
+}
+
+interface SignedReply {
+  text: string;
+  language: QALanguage;
+  speech_token: string;
+}
+
+interface FixedReplies {
+  /** Spoken when voice opens. */
+  greeting?: SignedReply | null;
+  thanks?: SignedReply | null;
+  /** "Okay" after someone asked for a language. */
+  switched?: SignedReply | null;
+  /** The language question again, when the reply was unclear. */
+  which_language?: SignedReply | null;
+  /** Asks for something to be repeated that could not be made out. */
+  say_again?: SignedReply | null;
+  /** The list of languages, the only reply that names any. */
+  languages?: SignedReply | null;
 }
 
 export interface VoiceStatus {
@@ -540,10 +565,9 @@ export interface VoiceStatus {
   provider?: 'elevenlabs' | 'gemini' | null;
   wake_phrase?: string;
   /** Fixed replies that are not answers, signed for /voice/speak. Absent on older deployments. */
-  replies?: {
-    /** Spoken when "InfoTrust" opens voice, before it listens. */
-    greeting?: { text: string; language: QALanguage; speech_token: string } | null;
-    thanks?: { text: string; language: QALanguage; speech_token: string } | null;
+  replies?: FixedReplies & {
+    /** The same replies in Pidgin, Hausa, Yoruba and Igbo. */
+    by_language?: Partial<Record<QALanguage, FixedReplies>>;
   };
   agent?: {
     available: boolean;
@@ -620,6 +644,10 @@ export interface AuthConfig {
 export interface VoiceTranscription {
   transcript: string;
   language: QALanguage | null;
+  /** Whether the words are clear enough to move a conversation to that language. */
+  language_clear?: boolean;
+  /** False when it is none of the five languages, even listened to twice. */
+  understood?: boolean;
   clarification_reasons: string[];
   requires_confirmation: true;
   model: string;

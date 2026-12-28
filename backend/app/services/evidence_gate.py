@@ -16,6 +16,12 @@ from datetime import datetime, timezone
 from app.modules.ai.qa_schemas import QAEvidence, SourceAuthority
 from app.services.fact_grounding import UNCERTAIN, assess_facts, document_change_notice
 from app.services.query_analysis import NIGERIAN_STATES, PARTIES, PARTY_ALIASES, QueryAnalysis
+from app.services.question_wording import (
+    SOMEBODY_ELSE_WORDS,
+    about_somebody_else,
+    asks_to_vote_for_another,
+    settles_voting_for_another,
+)
 from app.services.source_authority import authority_weight, classify_source
 from app.services.text_terms import content_terms, contains_term
 
@@ -89,6 +95,12 @@ GENERIC_QUERY_TERMS = frozenset(
         "happen", "happens", "still", "used", "know", "want",
     }
 )
+# How people ask for the date of an election. When the date itself has to be bound to that
+# election (see fact_grounding), these words say nothing about which page is meant.
+DATE_FRAME = frozenset(
+    "take takes taking place hold holds held holding come comes coming pick picks picked choose chooses chose chosen fix fixes "
+    "fixed set sets schedule scheduled conduct conducted happening fall falls according inec day date week month exact exactly "
+    "people nigerians citizens voters yet".split())
 FACT_MATCHERS = {
     "date": DATE,
     "result": RESULT,
@@ -235,19 +247,29 @@ def _base(term: str) -> str:
     return term
 
 
-def _specific_overlap(analysis: QueryAnalysis, text: str) -> int:
-    specific = {
+def _specific_terms(analysis: QueryAnalysis) -> set[str]:
+    framing = DATE_FRAME if any(r.predicate == "election.date" for r in analysis.fact_requests) else frozenset()
+    return {
         term for term in analysis.content_terms
-        if term not in GENERIC_QUERY_TERMS and len(term) >= 3
+        if term not in GENERIC_QUERY_TERMS and term not in framing and len(term) >= 3
     }
+
+
+def _specific_overlap(analysis: QueryAnalysis, text: str) -> int:
+    specific = _specific_terms(analysis)
     if not specific:
         return 0
+    same = 0
+    if about_somebody_else(analysis.analysis_text) and about_somebody_else(text):
+        # One shared idea, however many words either side needs for it.
+        same = 1
+        specific = {term for term in specific if term not in SOMEBODY_ELSE_WORDS}
     evidence_terms = {_base(term) for term in content_terms(text)}
     if CONTACT.search(text):
         evidence_terms |= PHONE_WORDS
     if evidence_terms.intersection(CAPITAL):
         evidence_terms.update(CAPITAL)
-    return sum(_base(term) in evidence_terms or term in evidence_terms for term in specific)
+    return same + sum(_base(term) in evidence_terms or term in evidence_terms for term in specific)
 
 
 def _evidence_years_match(analysis: QueryAnalysis, evidence: QAEvidence) -> bool:
@@ -347,10 +369,7 @@ def _fact_reasons(analysis: QueryAnalysis, evidence: QAEvidence) -> list[str]:
 
 
 def _low_relevance_reasons(analysis: QueryAnalysis, evidence: QAEvidence) -> list[str]:
-    specific = {
-        term for term in analysis.content_terms
-        if term not in GENERIC_QUERY_TERMS and len(term) >= 3
-    }
+    specific = _specific_terms(analysis)
     if specific and not analysis.requires_history:
         overlap = _specific_overlap(analysis, _text(evidence))
         required = 1 if len(specific) <= 2 else min(2, len(specific))
@@ -613,6 +632,10 @@ def _relationship_reasons(analysis: QueryAnalysis, evidence: QAEvidence) -> list
         if not re.search(pattern, text, re.IGNORECASE):
             reasons.extend(("instrument_mismatch", "entity_mismatch"))
             break
+    if asks_to_vote_for_another(analysis.analysis_text) and not settles_voting_for_another(text):
+        # "Can my friend vote for me?" shares "vote" and "polling unit" with the page about
+        # opening hours, and was once answered with it.
+        reasons.extend(("voting_for_another_missing", "requested_fact_missing"))
     if analysis.requires_history:
         return reasons
     if analysis.focus_terms:
@@ -971,8 +994,11 @@ def select_evidence(
         for evidence, decision in zip(candidates, decisions)
         if decision.eligible
     ]
+    for_somebody_else = about_somebody_else(analysis.analysis_text)
     eligible.sort(
         key=lambda pair: (
+            # A page that speaks of voting for others comes before one that only speaks of voting.
+            for_somebody_else and not about_somebody_else(_text(pair[0])),
             -pair[1].score,
             -(pair[0].published_at.timestamp() if pair[0].published_at else 0.0),
             searched[pair[0].evidence_id],  # equal scores keep the order search gave them

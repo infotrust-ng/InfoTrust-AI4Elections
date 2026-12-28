@@ -97,8 +97,7 @@ checking → idle → requesting → listening → thinking → speaking → lis
 ```
 
 The interface is branded **InfoTrust Voice** only: it shows no speech-provider
-name, and voice is **English only** with no language selector (other languages
-have not passed end-to-end voice testing; typed questions still accept all five).
+name. It replies in the language it was spoken to; see *Languages* below.
 `VoiceMode.tsx` renders one orb plus the live transcript, the grounded answer and
 its publisher links. The normal text interface is replaced while the overlay is
 open; Escape, “End voice” or “Type instead” restore it. The orb's `data-phase`
@@ -109,15 +108,138 @@ all orb animation and keeps the state legible through text and colour.
 Accessibility: the orb is a real `<button>` with a state-bearing `aria-label`,
 the caption and answer are `aria-live="polite"`, focus is trapped in the dialog,
 and cues are short non-speech tones for blind users. A **“Send now”** button ends
-the turn manually for anyone who prefers push-to-talk (and for browsers where the
-voice-activity detector is slow to adapt); it is the same transcribe → RAG → speak
-path.
+the turn manually for anyone who prefers push-to-talk, or in a room too noisy for the
+speech detector; it is the same transcribe → RAG → speak path. In silence it sends
+nothing.
+
+The answer box shows the answer first. Notes (undated, replaced or partial sources) are
+smaller below it, and each source appears once, as a button with its date.
+
+### Talking over InfoTrust
+
+The microphone stays open for the whole conversation, so a person can speak at any moment,
+also while InfoTrust thinks or talks.
+
+```
+microphone (echo cancellation on) ─┐
+                                   ├→ AudioWorklet, 16 kHz, 32 ms frames
+what InfoTrust is playing ─────────┘      → speechDetector.ts, on this device
+                                          → perhaps a word → playback pauses at once
+                                          → a word → recording starts
+                                            not a word → goes on from the same place, nothing sent
+                                          → a pause of 1.2 s → upload → transcribe → answer
+```
+
+- **What counts as speech** (`speechDetector.ts`): louder than the room, with a pitch, open-
+  mouthed at some point, and lasting. Knocks and steady noise do not, and hums (“mm-hmm”) rarely.
+  A cough that is mostly breath does not either: breath is almost as strong above 3 kHz as below.
+  **Known fault: a cough that ends in more voice usually still counts as a word.** It stops
+  InfoTrust for about 2 seconds and is uploaded. See “Must be fixed before release” in
+  `VOICE_SIMULATION_REPORT.md`.
+- **Two steps for short words** (“stop”, “wait”, “no”). A short sound that could be a word pauses
+  the answer after about 0.1 to 0.35 s, and the device listens for at most 0.64 s more. It is a
+  word if it is voice and the mouth is open, opens or closes; in “mm-hmm” it stays shut. Only
+  then is anything recorded for upload. If the device cannot tell, the answer goes on and nothing
+  is sent. Very deep and some very quick voices are still missed at times; see the report.
+- **Its own voice.** The detector is given what InfoTrust is playing, learns how late and how
+  loudly it comes back, and ignores sound that this explains. If it comes back too loudly, or
+  the browser reports no echo cancellation, only a tap on the orb interrupts, and the screen
+  says so.
+- **Nothing is lost at the start.** Sound from just before speech is confirmed (up to 2.4 s
+  plus 0.3 s) is kept in memory and becomes the beginning of the recording.
+- **Until it is known what was said,** the answer is paused, not dropped: after a cough or
+  “mm-hmm” it continues. “Stop”, “wait” and “abeg wait” end it.
+- **A cancelled turn is dead.** Its requests are aborted, and a late reply is neither shown
+  nor spoken (`mayGoOn` in `voiceSession.ts`, checked after every wait).
+- The first 0.9 s that InfoTrust speaks in a conversation cannot be interrupted by voice: the
+  detector does not know the phone's echo yet. A tap works.
+
+Code: `conversationMic.ts` and `conversation.worklet.js` (microphone), `speechDetector.ts`
+(speech or not), `voiceSession.ts` (the conversation), `voiceCommands.ts` (short commands),
+`voiceLanguage.ts` (which language). None of it needs a browser to be tested except the first
+two. Results: [VOICE_SIMULATION_REPORT.md](VOICE_SIMULATION_REPORT.md).
+
+### Languages
+
+People may ask in English, Pidgin, Hausa, Yoruba or Igbo. **Only English is spoken aloud by default.**
+Each language's voice has its own switch (`VOICE_SPEAK_*`, see section 5). When a voice is off,
+the question is still listened to, and the answer is given in writing in that language, on the voice screen.
+A language's voice is turned on only after a native speaker has approved it; none has been so far.
+
+The voice screen has no language buttons. The first tap makes InfoTrust say: “Hi, I'm InfoTrust. Which language would
+you like to speak?”
+
+- **No greeting and no confirmation names a language,** in any language. On a phone that hears
+  itself, InfoTrust's own “Pidgin” cannot be told from a person's.
+- **The list of languages is read out only when asked for** (“What languages do you speak?”), or
+  after 6 seconds of silence, once. The microphone is closed for as long as the list lasts, and
+  then opens again. A tap skips the list.
+- **InfoTrust does not guess.** If it is unclear which language someone wants, it asks again; the
+  next time it reads out the list. A longer question in no clear language is kept, and answered
+  as soon as the language is known.
+
+After that:
+
+- each question is answered in the language it was spoken in. Nothing is locked: a later clear
+  sentence in another language switches;
+- “Speak Yoruba”, “Make we talk Pidgin” or just “Hausa” switches at once. InfoTrust confirms
+  in that language, without naming it. Said in the middle of an answer, that answer is given again in it;
+- one to three unclear words, names, places and numbers (“Lagos”, “INEC”, “okay”) never
+  switch. In a mixed sentence the main language counts;
+- the first recording is sent without a language. Once the person has asked for one, or clearly
+  speaks one, the speech service is told to expect it (`language_code`) and that the other four
+  may be spoken too (`secondary_language_codes`, scribe_v3 only). That is a hint and nothing
+  more: `app/modules/ai/spoken_language.py` reads the words and has the last say, so a clear
+  sentence in another language still switches. A single place name never sets the hint;
+- **what was not understood is never answered.** In a trial on 2026-12-27 spoken Yoruba came back
+  as Dutch and as Hebrew, and InfoTrust replied that it only helps with election questions. If
+  the words are none of the five languages, the same recording is now listened to once more with
+  a better hint. If that does not help either, InfoTrust says “Sorry, I didn't hear you well.
+  Could you ask me once more?” in the language of the conversation. Those words are not kept
+  as an earlier question. `/voice/transcribe` reports it as `"understood": false`;
+- the topic is kept across a switch.
+
+In typed search the language is still asked for, but only when it cannot be detected.
+
+| Language | Spoken by (first key that is set) | On that service's own language list |
+|---|---|---|
+| English | ElevenLabs `ELEVENLABS_TTS_MODEL`, Gemini | yes |
+| Hausa | ElevenLabs `ELEVENLABS_NIGERIAN_TTS_MODEL`, Gemini | both |
+| Yoruba | ElevenLabs `ELEVENLABS_NIGERIAN_TTS_MODEL`, Gemini | on ElevenLabs' list, but the service refuses to be told `yo` |
+| Igbo | Gemini, ElevenLabs | Gemini only |
+| Pidgin | ElevenLabs `ELEVENLABS_TTS_MODEL`, Gemini | neither; read by the English voice |
+
+ElevenLabs v3 is told which language it is reading (`language_code`) for Hausa only. Its documentation
+lists Yoruba too, but on 2026-12-27 the live service answered `yo` with HTTP 400, "Model 'eleven_v3' does
+not support language_code 'yo'", and then nothing is spoken. The setting is never sent with
+`eleven_multilingual_v2`, which does not support it, nor for Igbo.
+
+- The search is unchanged: the question is translated for retrieval, the English answer is
+  checked, and only then translated. If the translation fails a check (numbers, names,
+  negation) or a safety note has no wording in that language, the **English** answer is
+  given, never a mixed or shortened one (`app/modules/ai/local_answer.py`).
+- The wording around answers is in `app/modules/ai/local_phrases.py`. **It has not been
+  read by native speakers.** Neither has the speech been approved: Hausa and Igbo failed
+  a round-trip check on 2026-12-11 with the earlier set-up.
+
+Before release, for each language: run `python scripts/voice_roundtrip.py <code> --keep out/`,
+have a native speaker listen to the audio, read the phrases, and ask ten real questions
+that include a date, a number and a "not". Only then turn its voice on.
+
+**Prepared answers.** For five common questions a text written beforehand can replace the computer translation. It
+is used only after a native speaker's approval has been entered, and the approval ends by itself when the text or its INEC
+page changes. **None is approved yet**, so none is used: [VOICE_PREPARED_ANSWERS.md](VOICE_PREPARED_ANSWERS.md).
 
 ### Microphone permission
 
 - The microphone is requested **only from an explicit Start/click**, never on
   page load. Browsers show a permission prompt and a persistent recording
   indicator; a website cannot open the mic silently.
+- It then stays open until voice is closed, “Stop listening” is pressed, or nobody has spoken
+  for about 20 seconds; one tap opens it again. The screen says “Microphone open” or “Microphone off”. Sound is checked on the device; a recording is uploaded only after speech is
+  confirmed or “Send now” is pressed. The recording is made
+  smaller on the device first (`opus.ts`: Opus, about 28 KB for 10 seconds). A browser that
+  cannot do this, or takes longer than 1.5 s, sends 16 kHz WAV, 320 KB for 10 seconds.
 - `VoiceSession.start()` acquires `getUserMedia` **before** it awaits
   `/voice/status`. This is deliberate: Safari only honours the request while the
   click's transient activation is alive, and an awaited network call consumed it.
@@ -195,12 +317,55 @@ The whole question then goes through normal search, checks and answer reuse, and
 returned as `understood_as`, which the browser remembers but does not show. If completion fails or is doubtful, the
 words are taken as heard. Earlier questions are never evidence, and the API does not
 store or log them. When trace text is enabled, the completed question is recorded like
-any other question. This works in English only, like voice itself.
+any other question. Follow-ups work in and across all five languages: “When is the
+presidential election?”, then “Governorship nko?”. The words that mark a follow-up in Pidgin,
+Hausa, Yoruba and Igbo **have not been checked by native speakers.**
 
 “Repeat that”, “thank you” and “stop” are handled in the browser without a search.
 “Thank you” is answered aloud. That wording is fixed and signed by the API
 (`replies.thanks` in `/voice/status`), so `/voice/speak` still refuses any other text. If
 it cannot be spoken, it is shown and listening continues.
+
+### Delay
+
+In the paid trial of 2026-12-27 a reply took 7 to 22 seconds. Usual times: hearing 0.7 s, one
+text step 2 to 3 s (there are up to three: understand, answer, translate), speech about 4 s.
+In both Igbo questions half of the time or more was one unusually slow reply of a speech
+service: 11.3 s to hear one question, 12.0 s to speak one answer. Four of 18 text requests were
+answered “503, busy”, and the next request worked.
+
+What the server does about it (`app/modules/ai/providers/promptly.py`):
+
+- **one quick second try** after a “busy” reply, 0.2 s later. There are never more than two
+  requests for one step, and a refused key, a used-up plan or a limit is never tried again;
+- **a second request beside a slow one:** after 2 s for hearing and 5 s for a text step or
+  speech. The first good reply is used. Both may be charged, so this costs a little more on the
+  few slow ones;
+- **side by side:** the question is translated while it is being understood, and all sentences
+  of an answer are translated at the same time;
+- **open connections are kept** for a minute (`connections.py`);
+- **reuse:** other wordings of “when is this national election” share one checked answer
+  (`same_question_key`). The approved sources are searched again each time, and another source,
+  date or election is another answer. A translated answer sentence that passed the checks on
+  numbers, names and negation is kept in memory for a day (`kept_translations.py`). Questions are
+  not kept there. An English answer given because a translation failed is no longer kept.
+
+Estimate, in seconds: the times measured in the trial, drawn at random, through the old and the new
+code with stand-in services. It rests on 43 real calls and is **not** a measurement of the live
+services.
+
+| | Nobody asked it before: typical | 9 in 10 are under | A date somebody already asked in this language: typical |
+|---|---|---|---|
+| English | 8.9 → 9.6 (no real change) | 25.4 → 18.3 | 6.7 → 4.6 |
+| Pidgin | 18.6 → 13.6 | 33.4 → 20.3 | 11.7 → 7.9 |
+| Hausa | 17.9 → 16.8 | 25.0 → 22.1 | 11.0 → 5.0 |
+| Yoruba | 18.0 → 17.4 | 25.0 → 21.4 | 13.1 → 5.9 |
+| Igbo | 18.2 → 16.5 | 29.9 → 21.8 | 11.1 → 5.8 |
+
+**The aim of 6 seconds is met only for a date that was asked before, and not in Pidgin.** A new
+question still needs three text steps and then the whole recording. Two things would shorten it,
+and both need a decision: playing the speech while it is still being made (it can then no longer be
+checked for length before it is heard), or preparing the answers to common questions beforehand.
 
 ### Reusing spoken audio
 
@@ -223,6 +388,8 @@ Speech costs voice credits on every call, so words that were already spoken are 
 
 | Variable | Purpose |
 |---|---|
+| `VOICE_SPEAK_ENGLISH` | Speak English answers aloud. Default `true`. |
+| `VOICE_SPEAK_PIDGIN`, `VOICE_SPEAK_HAUSA`, `VOICE_SPEAK_YORUBA`, `VOICE_SPEAK_IGBO` | The same for each other language. Default `false`: answered in writing. They replace `VOICE_SPEECH_LANGUAGES`, which is no longer read. |
 | `ELEVENLABS_API_KEY` | Enables voice. Empty = the orb reports unavailable. |
 | `ELEVENLABS_VOICE_ID` | Voice used for answers. Free-tier keys cannot use library voices. |
 | `ELEVENLABS_TTS_MODEL` | Default `eleven_multilingual_v2`. |
@@ -279,7 +446,9 @@ pytest tests/unit/test_elevenlabs_voice.py tests/unit/test_voice_online.py \
        tests/api/test_qa_api.py tests/api/test_qa_language_translation.py -q
 
 # Frontend (from frontend/)
-npm run build && npm run lint && node --test tests/voice_session.test.mjs
+npm run build && npm run lint && node --test tests/voice_session.test.mjs tests/speech_detector.test.mjs
+npm run test:voice-simulation                      # 240 whole conversations, no keys needed
+npx playwright test --project=chromium e2e/voice-conversation.spec.ts e2e/voice-wave.spec.ts
 ```
 
 Results on 2026-12-13: 62 backend tests passed (voice, ElevenLabs transport,
@@ -293,12 +462,12 @@ suites were also run and are reported in the pull request.
   speech stream), misses about 1 in 4 wakes, works only while the page is on screen, and
   the licence of the two openWakeWord feature models must be confirmed before a public
   launch. The orb, the Talk button and `V` remain the main way in.
-- **No automatic barge-in yet.** Speaking over the answer does not stop it; use
-  “Microphone off”, “End voice” or Escape. The controller exposes a single
-  `stop()` path so barge-in can be added without changing the UI contract.
-- **Live ElevenLabs behaviour is unverified here** (no key/budget): model names,
-  voice permission and latency must be checked on the deployment that holds the
-  credential. 402/403 are classified as `VOICE_FORBIDDEN` rather than a generic
-  failure.
+- **Interruption has only been tested with synthetic voices and simulated echo.** Real phones,
+  loudspeakers, rooms and coughs differ. Try it on the phones people actually use.
+- **Browsers without AudioWorklet get no voice.** Typing still works.
+- **The live speech services were tried with 43 calls only** (2026-12-27, computer-made voices).
+  Hausa was partly misheard and Yoruba was taken for other languages. The language settings
+  made since then have not been tried on the live services. 402/403 are classified as
+  `VOICE_FORBIDDEN` rather than a generic failure.
 - **Agent mode is untested against a real agent**; pipeline mode is the supported
   default.
