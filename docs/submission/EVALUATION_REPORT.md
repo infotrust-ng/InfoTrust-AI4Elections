@@ -304,8 +304,8 @@ listened and was told which language to expect; the words were matched as the ap
 
 The very first call took 15.8 s. Two questions with a “not” (one Hausa, one Yoruba) matched none of the five, as they should; the Yoruba one lost
 its “not” in the hearing. Five sentences a language, all from computer voices that nobody has approved, are far too few for a rate, and say nothing about real
-speakers. Spitch, a Nigerian speech service, was added as an option for these languages but **has not been tried**: there was no key. So no comparison
-between services can be given.
+speakers. ElevenLabs was then chosen as the only speech service (2026-12-29). Because mishearing is this common, the five questions, and the yes and no of
+“Did you mean …?”, can also be tapped. This was tested in a browser with scripted services, not with people.
 
 ### 4i. Typed questions in Pidgin, Hausa, Yoruba and Igbo (2026-12-29)
 176 questions, 44 in each language, written as people type (small letters, no tone marks, some English) and before any was run. Each went through
@@ -326,9 +326,11 @@ none does now.
 whenever the search let them. (Mistakes in these scripted parts were corrected before the first set was scored.) How well the real model understands these sentences has not been measured. No native speaker has checked the questions or the answers.
 
 **With the real model and translator (2026-12-29, stopped).** 100 new questions, 20 in each language including English, were frozen before the run,
-with “not” questions, questions without an approved answer and questions that look like another topic. The run stopped itself after 6, all English, because the
-free Google account allows 15 requests a minute. First-run result: **3 right, 3 not answered** (two “not found”, one asked for a place and scope), **0 wrong**; the other
-94 were not asked. Questions took 3 to 22 seconds. Six English questions say nothing about the four other languages.
+with “not” questions, questions without an approved answer and questions that look like another topic. The run stopped itself twice, because the
+free Google account allows 15 requests a minute. No question was asked twice. 12 questions got a result, all English; the other 88 were not asked. First-run result by the
+frozen rules: **6 right, 5 not answered** (three “not found”, two asked for a place), **1 marked wrong**. That one is a fault of the marking: to “Who is not allowed to vote on
+election day?” InfoTrust answered “Anyone without a Permanent Voter Card is not allowed to vote”, which is what INEC's page says (“NO PVC, NO VOTING!”), but the rule
+looked for the letters “PVC”. The rule was not changed afterwards. Questions took 3 to 22 seconds. Twelve English questions say nothing about the four other languages.
 
 ## 5. Human-in-the-loop impact
 No consenting reviewers were available, so **no human time study was done** and no time-saving percentage is claimed.
