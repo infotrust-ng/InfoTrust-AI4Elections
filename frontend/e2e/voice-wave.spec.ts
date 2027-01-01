@@ -47,6 +47,11 @@ async function sendNow(page: Page) {
   await page.getByRole('button', { name: 'Send now' }).click()
 }
 
+/** The fake microphone repeats its file for ever. A person who waits for the answer is quiet. */
+const talking = (page: Page, on: boolean) => page.evaluate((on) => {
+  for (const track of (window as any).__tracks as MediaStreamTrack[]) track.enabled = on
+}, on)
+
 function save(key: string, value: unknown) {
   const all = fs.existsSync(RESULTS) ? JSON.parse(fs.readFileSync(RESULTS, 'utf8')) : {}
   all[key] = value
@@ -125,17 +130,25 @@ test('a follow-up carries the earlier question, with no working notes on screen'
       sources: [],
     } } })
   })
+  await instrument(page)
   await openVoice(page)
   await page.waitForTimeout(1500)
   await sendNow(page)
   await expect(page.getByLabel('You said')).toHaveText(/When is the presidential election/, { timeout: 15_000 })
+  await talking(page, false)
   await expect(page.locator('.voice-caption > .sr-only')).toHaveText('Checking')
   await expect(page.getByText('Checking approved sources')).toHaveCount(0)
   release()
   // The answer first; the source and its date below it.
   await expect(page.getByText('The presidential election is on 16 January 2027.', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('.voice-answer')).toContainText('retrieved 18 December 2026')
-  // The microphone reopens by itself; the fake one keeps talking.
+  // The microphone is open again by itself, and the person asks the next question.
+  await expect(orb(page)).toHaveAttribute('data-phase', 'listening', { timeout: 15_000 })
+  await talking(page, true)
+  await page.waitForTimeout(1500)
+  await sendNow(page)
+  await expect(page.getByLabel('You said')).toHaveText(/What about governorship/, { timeout: 15_000 })
+  await talking(page, false)
   await expect(page.getByText(/governorship election is on 6 February 2027/)).toBeVisible({ timeout: 45_000 })
   await expect(page.getByText('Understood as')).toHaveCount(0)
   expect(bodies[0].earlier_questions).toBeUndefined()
@@ -214,6 +227,29 @@ test('Stop listening releases the mic and Start listening asks again', () => wit
   await page.getByRole('button', { name: 'Start listening' }).click()
   await expect(orb(page)).toHaveAttribute('data-phase', 'listening', { timeout: 15_000 })
   await page.getByRole('button', { name: 'Close voice mode' }).click()
+}))
+
+test('when the internet drops in a conversation the microphone closes, and it works again afterwards', () => withMic(FILES.silence, {}, async (page, context) => {
+  await stubVoiceApi(context)
+  await instrument(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Talk to InfoTrust/ }).click()
+  const voice = page.getByRole('dialog', { name: 'InfoTrust Voice' })
+  const live = () => page.evaluate(() => (window as any).__tracks.filter((track: MediaStreamTrack) => track.readyState === 'live').length)
+  await page.getByRole('button', { name: 'Start listening' }).click()
+  await expect(orb(page)).toHaveAttribute('data-phase', 'listening', { timeout: 15_000 })
+  await context.setOffline(true)
+  await expect(voice).toContainText('We need the internet to hear a new question.')
+  await expect(page.getByTestId('voice-mic')).toHaveText('Microphone off')
+  await expect.poll(live).toBe(0)
+  await orb(page).click({ force: true }) // a tap opens nothing without internet
+  await expect.poll(live).toBe(0)
+  await expect(voice.getByRole('group', { name: 'Or tap a question' })).toHaveCount(0) // no question to tap that could not be answered
+  await context.setOffline(false)
+  await page.getByRole('button', { name: 'Start listening' }).click()
+  await expect(page.getByTestId('voice-mic')).toHaveText('Microphone open', { timeout: 15_000 })
+  await page.getByRole('button', { name: 'Close voice mode' }).click()
+  await expect.poll(live).toBe(0)
 }))
 
 test('Start listening is enabled and asks for the mic when grounded answers are offline', () => withMic(FILES.silence, {}, async (page, context) => {
